@@ -28,6 +28,36 @@ test('官方标准价格独立算例覆盖六个模型的短上下文和长上�
   }
 });
 
+test('GPT-6.2 Astra 与 Sol（含 openai/ 前缀和 -fast 模式）及多来源模型官方定价准确', () => {
+  // 短请求 2万普通 + 8万缓存 + 1万输出；长请求 10万普通 + 20万缓存 + 1万输出（>272K）。
+  for (const [model, short, long] of [
+    ['gpt-6.2-astra', .592, 2.36],
+    ['openai/gpt-6.2-astra', .592, 2.36],
+    ['gpt-6.2-astra-fast', 1.184, 4.72],
+    ['gpt-6.2-sol', .148, .59],
+    ['openai/gpt-6.2-sol', .148, .59],
+    ['gpt-6.2-sol-fast', .296, 1.18]
+  ] as const) {
+    money(estimateCost([record({ model })]).usd, short);
+    money(estimateCost([record({ model, input: 300000, cachedInput: 200000 })]).usd, long);
+  }
+  // Gemini 4 Neon / Hydrogen（含 Antigravity Extra 档位显示名，无缓存写入费用）
+  for (const [model, expected] of [
+    ['gemini-4-neon', .222],
+    ['Gemini 4 Neon (Extra)', .222],
+    ['gemini-4-hydrogen', .111],
+    ['Gemini 4 Hydrogen (Extra)', .111],
+    ['claude-opus-5-5', .296],
+    ['claude-fable-5-2', .576],
+    ['claude-sonnet-5-5', .148]
+  ] as const) {
+    money(estimateCost([record({ model, cacheWriteInput: model.toLowerCase().startsWith('gemini') ? undefined : 0 })]).usd, expected);
+  }
+  // Claude Haiku 5.5 超过 100K 输入按 5 倍计价
+  money(estimateCost([record({ model: 'claude-haiku-5-5', input: 100000, cachedInput: 80000 })]).usd, .0078);
+  money(estimateCost([record({ model: 'claude-haiku-5-5', input: 120000, cachedInput: 80000 })]).usd, .049);
+});
+
 test('缺失缓存写入数不能冒充明确为零，普通输入费用保持未知', () => {
   const result = estimateCost([record({ cacheWriteInput: undefined })]);
   assert.equal(result.complete, 0);
