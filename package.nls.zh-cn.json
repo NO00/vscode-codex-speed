@@ -28,5 +28,7 @@
   "config.statusBarQuota.remaining": "在状态栏显示剩余百分比。",
   "config.sources.codebuddy": "自动探测并只读解析 CodeBuddy Code CLI 会话日志（$CODEBUDDY_CONFIG_DIR 或 ~/.codebuddy/projects），目录不存在时静默跳过。",
   "config.sources.openbitfun": "自动探测并只读解析 OpenBitFun 用量账本与会话计时文件（不读取 config/app.json），目录不存在时静默跳过。",
-  "config.sources.claude": "自动探测并只读解析 Claude Code 会话日志与本地用量缓存额度（不读取登录凭证，不请求 API），目录不存在时静默跳过。"
+  "config.sources.claude": "自动探测并只读解析 Claude Code 会话日志与本地用量缓存额度（不读取登录凭证，不请求 API），目录不存在时静默跳过。",
+  "config.sources.antigravity": "自动探测并只读解析 Antigravity SQLite 对话库（~/.gemini/antigravity*，排除 backup）及 agy 用量报告额度兜底，目录不存在时静默跳过。",
+  "config.sources.qoder": "自动探测并只读解析 Qoder CLI / 桌面版（国际版 ~/.qoder 与国内版 ~/.qoder-cn）会话日志，目录不存在时静默跳过。"
 }

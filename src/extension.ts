@@ -18,6 +18,8 @@ import type { StatusBarQuotaMode } from './metrics/types';
 import { CodeBuddySource } from './sources/codebuddy';
 import { OpenBitFunSource } from './sources/openbitfun';
 import { ClaudeCodeSource } from './sources/claude';
+import { AntigravitySource } from './sources/antigravity';
+import { QoderCliSource } from './sources/qoder';
 import type { SourceProvider, SourceToggles } from './sources/types';
 
 /** 使用客户端显示语言；Remote SSH 宿主不读取服务器系统语言。 */
@@ -63,6 +65,8 @@ function createExtraProviders(sources?: SourceToggles): SourceProvider[] {
   if (sources?.codebuddy !== false) list.push(new CodeBuddySource());
   if (sources?.openbitfun !== false) list.push(new OpenBitFunSource());
   if (sources?.claude !== false) list.push(new ClaudeCodeSource());
+  if (sources?.antigravity !== false) list.push(new AntigravitySource());
+  if (sources?.qoder !== false) list.push(new QoderCliSource());
   return list;
 }
 

@@ -1,0 +1,796 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { MonitorOptions, Phase, Sample, Session } from '../types';
+import type { QuotaSnapshot, QuotaWindow } from '../metrics/types';
+import { asObject, parseTimeMs, SourcePollResult, SourceProvider } from './types';
+
+const UUID_DB_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.db$/i;
+const STEP_PLANNER_RESPONSE = 15;
+const STATUS_DONE = 3;
+const OPEN_STATUSES = new Set([1, 2, 8, 9, 11]);
+const FAILED_STATUSES = new Set([6, 7, 12]);
+const MAX_TOKENS = 10_000_000;
+const MAX_FULL_GEN_BYTES = 1024 * 1024; // 1 MiB
+const MAX_SKIM_READS = 512;
+const MAX_SKIM_STEPS = 65536;
+const MAX_SKIM_NAME = 256;
+const COPIED_HISTORY_MS = 2000;
+const MAX_TRACKED_DBS = 48;
+const AGY_MIN_VERSION: readonly [number, number, number] = [1, 1, 11];
+const AGY_POLL_INTERVAL_MS = 300_000;
+
+interface ProtoField {
+  number: number;
+  wire: number;
+  varint: bigint;
+  start: number;
+  length: number;
+}
+
+/** 轻量级无依赖 Protobuf Wire 解析器，对齐上游 linux/core/src/antigravity.cpp。 */
+class ProtoView {
+  readonly fields: ProtoField[] = [];
+
+  constructor(readonly data: Uint8Array) {
+    let pos = 0;
+    while (pos < data.length) {
+      const [key, nextPos] = readVarint(data, pos);
+      pos = nextPos;
+      const number = Number(key >> 3n);
+      const wire = Number(key & 7n);
+      if (number === 0) throw new Error('field number 0');
+      if (wire === 0) {
+        const [val, after] = readVarint(data, pos);
+        this.fields.push({ number, wire, varint: val, start: pos, length: after - pos });
+        pos = after;
+      } else if (wire === 1 || wire === 5) {
+        const size = wire === 1 ? 8 : 4;
+        if (pos + size > data.length) throw new Error('truncated fixed field');
+        this.fields.push({ number, wire, varint: 0n, start: pos, length: size });
+        pos += size;
+      } else if (wire === 2) {
+        const [lenBig, afterLen] = readVarint(data, pos);
+        const len = Number(lenBig);
+        if (!Number.isSafeInteger(len) || len < 0 || afterLen + len > data.length) throw new Error('truncated length field');
+        this.fields.push({ number, wire, varint: lenBig, start: afterLen, length: len });
+        pos = afterLen + len;
+      } else {
+        throw new Error('unsupported wire type');
+      }
+    }
+  }
+
+  private last(num: number, wire: number): ProtoField | undefined {
+    for (let i = this.fields.length - 1; i >= 0; i--) {
+      const f = this.fields[i]!;
+      if (f.number === num && f.wire === wire) return f;
+    }
+    return undefined;
+  }
+
+  private first(num: number, wire: number): ProtoField | undefined {
+    return this.fields.find(f => f.number === num && f.wire === wire);
+  }
+
+  uint(num: number): number {
+    const f = this.last(num, 0);
+    return f ? Number(f.varint) : 0;
+  }
+
+  str(num: number, firstOnly = false): string {
+    const f = firstOnly ? this.first(num, 2) : this.last(num, 2);
+    if (!f || f.length === 0) return '';
+    return Buffer.from(this.data.subarray(f.start, f.start + f.length)).toString('utf8');
+  }
+
+  strings(num: number): string[] {
+    const out: string[] = [];
+    for (const f of this.fields) {
+      if (f.number === num && f.wire === 2 && f.length > 0) {
+        out.push(Buffer.from(this.data.subarray(f.start, f.start + f.length)).toString('utf8'));
+      }
+    }
+    return out;
+  }
+
+  message(num: number, firstOnly = false): ProtoView | undefined {
+    const f = firstOnly ? this.first(num, 2) : this.last(num, 2);
+    if (!f) return undefined;
+    return new ProtoView(this.data.subarray(f.start, f.start + f.length));
+  }
+
+  timestamp(num: number): number | undefined {
+    const t = this.message(num);
+    if (!t) return undefined;
+    const sec = t.uint(1);
+    const nanos = t.uint(2);
+    if (!Number.isSafeInteger(sec) || sec <= 0) return undefined;
+    const frac = nanos >= 0 && nanos <= 999_999_999 ? Math.trunc(nanos / 1_000_000) : 0;
+    return sec * 1000 + frac;
+  }
+
+  repeatedUint(num: number): number[] {
+    const out: number[] = [];
+    for (const f of this.fields) {
+      if (f.number !== num) continue;
+      if (f.wire === 0) {
+        out.push(Number(f.varint));
+      } else if (f.wire === 2) {
+        const sub = this.data.subarray(f.start, f.start + f.length);
+        let p = 0;
+        while (p < sub.length) {
+          const [v, next] = readVarint(sub, p);
+          out.push(Number(v));
+          p = next;
+        }
+      }
+    }
+    return out;
+  }
+}
+
+function readVarint(bytes: Uint8Array, start: number): [bigint, number] {
+  let value = 0n;
+  let pos = start;
+  for (let shift = 0n; shift < 70n; shift += 7n) {
+    if (pos >= bytes.length) throw new Error('truncated varint');
+    const b = bytes[pos++]!;
+    value |= BigInt(b & 0x7f) << shift;
+    if ((b & 0x80) === 0) return [value, pos];
+  }
+  throw new Error('varint too long');
+}
+
+export interface DecodedStep {
+  createdMs?: number;
+  viewableMs?: number;
+  finishedGeneratingMs?: number;
+  completedMs?: number;
+  lastChunkMs?: number;
+  startedMs?: number;
+  usage?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    thinking: number;
+    response: number;
+    key?: string;
+  };
+}
+
+export interface DecodedGeneration {
+  idx: number;
+  responseModel?: string;
+  label?: string;
+  model?: string;
+  effort?: string;
+  stepIndices: Set<number>;
+}
+
+/** 上游 #78：识别 Gemini 4 Neon / Hydrogen 等模型的 Extra / xhigh 及标准思考强度。 */
+export function parseAntigravityEffort(modelOrLabel: string | undefined): string | undefined {
+  if (!modelOrLabel) return undefined;
+  const trimmed = modelOrLabel.trim();
+  const lower = trimmed.toLowerCase();
+  for (const [suffix, effort] of [
+    ['-extra-low', 'low'],
+    ['-xhigh', 'xhigh'],
+    ['-low', 'low'],
+    ['-medium', 'medium'],
+    ['-high', 'high'],
+    ['-max', 'max']
+  ] as const) {
+    if (lower.endsWith(suffix)) return effort;
+  }
+  for (const [word, effort] of [
+    ['(extra)', 'xhigh'],
+    ['(low)', 'low'],
+    ['(medium)', 'medium'],
+    ['(high)', 'high'],
+    ['(max)', 'max']
+  ] as const) {
+    if (lower.includes(word)) return effort;
+  }
+  return undefined;
+}
+
+/** 规范化 Antigravity 响应模型名，供价格表与展示使用（兼容 Extra / xhigh）。 */
+export function normalizeAntigravityModel(responseModel?: string, label?: string): string | undefined {
+  const raw = (responseModel && responseModel.trim()) || (label && label.trim()) || undefined;
+  if (!raw) return undefined;
+  // 若 CLI 记录了 gemini-4-neon-xhigh 等带强度后缀的 ID，映射到基础模型名以便定价，同时保留原信息。
+  const lower = raw.toLowerCase();
+  for (const base of ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-3.8-flash']) {
+    if (lower === base || lower.startsWith(`${base}-`)) {
+      const rest = lower.slice(base.length);
+      if (!rest || ['-low', '-medium', '-high', '-xhigh', '-max', '-extra-low'].includes(rest)) return base;
+    }
+  }
+  return raw;
+}
+
+/** 解码 steps.metadata protobuf。 */
+export function decodeAntigravityStep(blob: Uint8Array): DecodedStep {
+  const m = new ProtoView(blob);
+  const step: DecodedStep = {
+    createdMs: m.timestamp(1),
+    viewableMs: m.timestamp(6),
+    finishedGeneratingMs: m.timestamp(7),
+    completedMs: m.timestamp(8),
+    lastChunkMs: m.timestamp(22),
+    startedMs: m.timestamp(32)
+  };
+  const stats = m.message(9);
+  if (stats) {
+    const input = stats.uint(2);
+    const output = stats.uint(3);
+    const cacheRead = stats.uint(5);
+    const thinking = stats.uint(9);
+    const response = stats.uint(10);
+    if ([input, output, cacheRead, thinking, response].some(v => v < 0 || v > MAX_TOKENS)) {
+      throw new Error('implausible token count');
+    }
+    const key = stats.str(11) || stats.str(7) || undefined;
+    step.usage = { input, output, cacheRead, thinking, response, key };
+  }
+  return step;
+}
+
+/** 解码 ≤ 1 MiB 的 gen_metadata.data protobuf。 */
+export function decodeAntigravityGeneration(idx: number, blob: Uint8Array): DecodedGeneration {
+  const m = new ProtoView(blob);
+  const chat = m.message(1);
+  const responseModel = chat?.str(19) || undefined;
+  const label = chat?.str(21) || undefined;
+  const stepIndices = new Set<number>(m.repeatedUint(2));
+  return {
+    idx,
+    responseModel,
+    label,
+    model: normalizeAntigravityModel(responseModel, label),
+    effort: parseAntigravityEffort(responseModel) ?? parseAntigravityEffort(label),
+    stepIndices
+  };
+}
+
+/**
+ * 上游 #77 修复：对超过 1 MiB 的 gen_metadata.data 行进行增量切片略读（不将整个大 blob 载入内存），
+ * 仅跳过巨型 prompt 字段并提取 stepIndices（字段 2）与 responseModel/label（字段 1.19 / 1.21）。
+ */
+export function skimAntigravityGeneration(
+  idx: number,
+  length: number,
+  readSlice: (offset: number, count: number) => Uint8Array
+): DecodedGeneration {
+  let reads = 0;
+  const take = (offset: number, count: number): Uint8Array => {
+    if (++reads > MAX_SKIM_READS) throw new Error('too many fields to skim');
+    const bytes = readSlice(offset, count);
+    if (bytes.length !== count) throw new Error('short read');
+    return bytes;
+  };
+  const nextField = (position: number, end: number): { number: number; wire: number; varint: bigint; start: number; end: number } => {
+    const head = take(position, Math.min(20, end - position));
+    const [key, i1] = readVarint(head, 0);
+    const number = Number(key >> 3n);
+    const wire = Number(key & 7n);
+    if (number === 0) throw new Error('field number 0');
+    if (wire === 0) {
+      const [val, i2] = readVarint(head, i1);
+      return { number, wire, varint: val, start: position + i2, end: position + i2 };
+    }
+    if (wire === 1 || wire === 5) {
+      const size = wire === 1 ? 8 : 4;
+      const start = position + i1;
+      if (size > end - start) throw new Error('truncated fixed field');
+      return { number, wire, varint: 0n, start, end: start + size };
+    }
+    if (wire === 2) {
+      const [sizeBig, i2] = readVarint(head, i1);
+      const size = Number(sizeBig);
+      const start = position + i2;
+      if (!Number.isSafeInteger(size) || size < 0 || size > end - start) throw new Error('truncated length field');
+      return { number, wire, varint: sizeBig, start, end: start + size };
+    }
+    throw new Error('unsupported wire type');
+  };
+
+  const stepIndices = new Set<number>();
+  let responseModel: string | undefined;
+  let label: string | undefined;
+
+  for (let at = 0; at < length;) {
+    const f = nextField(at, length);
+    at = f.end;
+    if (f.number === 2 && f.wire === 0) {
+      stepIndices.add(Number(f.varint));
+    } else if (f.number === 2 && f.wire === 2) {
+      const span = f.end - f.start;
+      if (span > MAX_SKIM_STEPS) throw new Error('step indices too long');
+      if (span > 0) {
+        const packed = take(f.start, span);
+        for (let p = 0; p < packed.length;) {
+          const [v, np] = readVarint(packed, p);
+          stepIndices.add(Number(v));
+          p = np;
+        }
+      }
+    } else if (f.number === 1 && f.wire === 2) {
+      responseModel = undefined;
+      label = undefined;
+      for (let sub = f.start; sub < f.end;) {
+        const inner = nextField(sub, f.end);
+        sub = inner.end;
+        if (inner.wire !== 2 || (inner.number !== 19 && inner.number !== 21)) continue;
+        const size = inner.end - inner.start;
+        if (size > 0 && size <= MAX_SKIM_NAME) {
+          const text = Buffer.from(take(inner.start, size)).toString('utf8');
+          if (inner.number === 19) responseModel = text || undefined;
+          else label = text || undefined;
+        }
+      }
+    }
+  }
+
+  return {
+    idx,
+    responseModel,
+    label,
+    model: normalizeAntigravityModel(responseModel, label),
+    effort: parseAntigravityEffort(responseModel) ?? parseAntigravityEffort(label),
+    stepIndices
+  };
+}
+
+function decodeExecutorModel(blob: Uint8Array): { model?: string; terminated: boolean } {
+  try {
+    const m = new ProtoView(blob);
+    const model = m.message(10)?.message(1)?.str(28) || undefined;
+    const term = m.uint(1);
+    return { model: normalizeAntigravityModel(model, undefined), terminated: term > 0 };
+  } catch {
+    return { terminated: false };
+  }
+}
+
+function decodeTrajectoryMeta(blob: Uint8Array): { cwd: string; createdMs?: number } {
+  try {
+    const m = new ProtoView(blob);
+    const uris = m.strings(7);
+    const rawUri = uris[0] || m.message(1, true)?.str(1) || '';
+    const cwd = uriToPath(rawUri);
+    return { cwd, createdMs: m.timestamp(2) };
+  } catch {
+    return { cwd: '' };
+  }
+}
+
+function uriToPath(uri: string): string {
+  if (!uri) return '';
+  if (uri.startsWith('file:///')) {
+    try {
+      const decoded = decodeURIComponent(uri.slice(7));
+      return /^\/[A-Za-z]:/.test(decoded) ? decoded.slice(1) : decoded;
+    } catch { return uri; }
+  }
+  return uri;
+}
+
+/** 兼容 Antigravity 2.32.1 语言服务器改名（language_server_* 与 language_server）。 */
+export function isAntigravityLanguageServer(executable: string, args: string[], windows = process.platform === 'win32'): boolean {
+  const normalized = executable.replace(/\\/g, '/');
+  let name = normalized.slice(normalized.lastIndexOf('/') + 1);
+  if (windows) {
+    name = name.toLowerCase();
+    if (name.endsWith('.exe')) name = name.slice(0, -4);
+  }
+  if (!name.startsWith('language_server_') && name !== 'language_server') return false;
+  if (['/Antigravity.app/', '/Antigravity IDE.app/', '/Gemini.app/'].some(app => normalized.includes(app))) return true;
+  const hasAppDataDir = args.some(a => a === '--app_data_dir' || a.startsWith('--app_data_dir='));
+  return hasAppDataDir && args.some(a => a.toLowerCase().includes('antigravity'));
+}
+
+/** 解析 agy --version 输出，检查是否满足 >= 1.1.11。 */
+export function parseAgyVersion(text: string): [number, number, number] | undefined {
+  const m = /^\s*(\d+)\.(\d+)\.(\d+)\s*$/.exec(text);
+  if (!m) return undefined;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+export function isAgyVersionSupported(text: string): boolean {
+  const v = parseAgyVersion(text);
+  if (!v) return false;
+  for (let i = 0; i < 3; i++) {
+    if (v[i]! > AGY_MIN_VERSION[i]!) return true;
+    if (v[i]! < AGY_MIN_VERSION[i]!) return false;
+  }
+  return true;
+}
+
+function bucketKind(bucket: Record<string, unknown>, snake: boolean): 'fiveHour' | 'sevenDay' | undefined {
+  const win = typeof bucket.window === 'string' ? bucket.window : '';
+  const id = typeof (bucket.bucketId ?? (snake ? bucket.id : undefined)) === 'string' ? String(bucket.bucketId ?? bucket.id) : '';
+  const name = typeof (bucket.displayName ?? (snake ? bucket.name : undefined)) === 'string' ? String(bucket.displayName ?? bucket.name) : '';
+  const joined = `${win} ${id} ${name}`.toLowerCase().replace(/_/g, '-');
+  if (['weekly', 'week', '7d'].some(w => joined.includes(w))) return 'sevenDay';
+  if (['5h', '5-hour', 'five-hour', 'five hour', 'session'].some(w => joined.includes(w))) return 'fiveHour';
+  return undefined;
+}
+
+function remainingFraction(bucket: Record<string, unknown>, snake: boolean): number | undefined {
+  const direct = bucket.remainingFraction ?? (snake ? bucket.remaining_fraction : undefined);
+  if (typeof direct === 'number' && Number.isFinite(direct)) return direct;
+  const directObj = asObject(direct);
+  if (directObj?.case === 'remainingFraction' && typeof directObj.value === 'number' && Number.isFinite(directObj.value)) {
+    return directObj.value;
+  }
+  const nested = asObject(bucket.remaining);
+  if (nested && typeof nested.remainingFraction === 'number' && Number.isFinite(nested.remainingFraction)) {
+    return nested.remainingFraction;
+  }
+  return undefined;
+}
+
+function groupDisplayName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const trimmed = raw.trim();
+  const folded = trimmed.toLowerCase();
+  if (folded.includes('gemini') && folded.includes('argon')) return 'Gemini Argon';
+  if (folded.includes('gemini')) return 'Gemini';
+  if (['claude', 'gpt', 'third'].some(w => folded.includes(w))) return 'Claude/GPT';
+  return trimmed;
+}
+
+/** 解析 Antigravity 语言服务器汇总或 agy 用量报告的额度窗口（支持 camelCase 与 snake_case）。 */
+export function parseAntigravitySummaryWindows(body: Record<string, unknown>, snake = false): QuotaWindow[] {
+  const nested = asObject(body.response);
+  const root = nested ?? body;
+  const useSnake = snake && !nested;
+  const groups = Array.isArray(root.groups) ? root.groups : [];
+  const out: QuotaWindow[] = [];
+  for (const rawGroup of groups) {
+    const group = asObject(rawGroup);
+    if (!group) continue;
+    const gName = groupDisplayName(group.displayName ?? (useSnake ? group.name : undefined));
+    const buckets = Array.isArray(group.buckets) ? group.buckets : [];
+    for (const rawBucket of buckets) {
+      const bucket = asObject(rawBucket);
+      if (!bucket || bucket.disabled === true) continue;
+      const kind = bucketKind(bucket, useSnake);
+      const rem = remainingFraction(bucket, useSnake);
+      if (!kind || rem === undefined) continue;
+      const resetsAt = parseTimeMs(bucket.resetTime ?? (useSnake ? bucket.reset_time : undefined));
+      const baseLabel = kind === 'fiveHour' ? '5h' : '7d';
+      out.push({
+        kind,
+        label: gName ? `${gName} ${baseLabel}` : undefined,
+        minutes: kind === 'fiveHour' ? 300 : 10080,
+        usedPercent: (1 - rem) * 100,
+        resetsAt
+      });
+    }
+  }
+  return out;
+}
+
+/** 解析 `agy -p /usage --output-format json` 报告输出，不读取任何登录凭证。 */
+export function parseAgyUsageReport(output: string, now = Date.now()): QuotaSnapshot | undefined {
+  let root: Record<string, unknown> | undefined;
+  try { root = asObject(JSON.parse(output)); } catch { return undefined; }
+  if (!root || root.status !== 'SUCCESS') return undefined;
+  const command = asObject(root.command);
+  const data = asObject(command?.data);
+  if (!command || command.name !== 'usage' || !data) return undefined;
+  const windows = parseAntigravitySummaryWindows(data, true);
+  if (!windows.length) return undefined;
+  return { observed: now, plan: 'Antigravity', windows };
+}
+
+/** 解析 Antigravity 三个官方存储目录（显式排除 *-backup 备份目录）。 */
+export function resolveAntigravityStores(home = os.homedir()): string[] {
+  const base = path.join(home, '.gemini');
+  return [
+    path.join(base, 'antigravity-cli'),
+    path.join(base, 'antigravity'),
+    path.join(base, 'antigravity-ide')
+  ];
+}
+
+interface SqliteStatement {
+  all(...params: unknown[]): Record<string, unknown>[];
+  get(...params: unknown[]): Record<string, unknown> | undefined;
+}
+interface SqliteDatabase {
+  prepare(sql: string): SqliteStatement;
+  close(): void;
+}
+type DatabaseCtor = new (location: string, options?: { readOnly?: boolean; open?: boolean }) => SqliteDatabase;
+
+let cachedSqliteCtor: DatabaseCtor | null | undefined;
+function loadNodeSqlite(): DatabaseCtor | null {
+  if (cachedSqliteCtor !== undefined) return cachedSqliteCtor;
+  try {
+    // 动态加载 Node 22.5+ 内置 node:sqlite，旧版宿主安全降级不报错。
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('node:sqlite') as { DatabaseSync?: DatabaseCtor };
+    cachedSqliteCtor = mod.DatabaseSync ?? null;
+  } catch {
+    cachedSqliteCtor = null;
+  }
+  return cachedSqliteCtor;
+}
+
+/** 从单个 Antigravity SQLite 对话数据库只读解析会话与响应（含 #77 大行略读与 #78 Extra/xhigh 识别）。 */
+export function readAntigravityDb(dbPath: string, now: number): Session | undefined {
+  const DatabaseSync = loadNodeSqlite();
+  if (!DatabaseSync) return undefined;
+  let db: SqliteDatabase | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const convId = path.basename(dbPath).replace(/\.db$/i, '');
+
+    let cwd = '';
+    let createdMs: number | undefined;
+    try {
+      const metaRow = db.prepare('SELECT data FROM trajectory_metadata_blob LIMIT 1').get();
+      if (metaRow?.data instanceof Uint8Array) {
+        const meta = decodeTrajectoryMeta(metaRow.data);
+        cwd = meta.cwd;
+        createdMs = meta.createdMs;
+      }
+    } catch { /* table may not exist */ }
+
+    const stepModels = new Map<number, string>();
+    try {
+      const genRows = db.prepare('SELECT idx, length(data) AS len, size, CASE WHEN COALESCE(size, length(data)) <= ? THEN data ELSE NULL END AS data FROM gen_metadata ORDER BY idx ASC').all(MAX_FULL_GEN_BYTES);
+      const sliceStmt = db.prepare('SELECT substr(data, ?, ?) AS chunk FROM gen_metadata WHERE idx = ?');
+      for (const row of genRows) {
+        const idx = Number(row.idx);
+        const len = Number(row.len ?? 0);
+        if (!Number.isFinite(idx) || len <= 0) continue;
+        try {
+          let gen: DecodedGeneration;
+          if (row.data instanceof Uint8Array) {
+            gen = decodeAntigravityGeneration(idx, row.data);
+          } else {
+            // #77：超过 1 MiB 的大行按偏移增量略读，不将完整 prompt 载入内存。
+            gen = skimAntigravityGeneration(idx, len, (offset, count) => {
+              const res = sliceStmt.get(offset + 1, count, idx);
+              return res?.chunk instanceof Uint8Array ? res.chunk : new Uint8Array(0);
+            });
+          }
+          if (gen.model) {
+            for (const stepIdx of gen.stepIndices) stepModels.set(stepIdx, gen.model);
+          }
+        } catch { /* ignore corrupted gen_metadata row */ }
+      }
+    } catch { /* table may not exist */ }
+
+    let fallbackModel = '未知模型';
+    let executorTerminated = false;
+    try {
+      const execRows = db.prepare('SELECT idx, data FROM executor_metadata ORDER BY idx ASC').all();
+      for (const row of execRows) {
+        if (row.data instanceof Uint8Array) {
+          const ex = decodeExecutorModel(row.data);
+          if (ex.model) fallbackModel = ex.model;
+          if (ex.terminated) executorTerminated = true;
+        }
+      }
+    } catch { /* table may not exist */ }
+
+    const samples: Sample[] = [];
+    let latestModel = fallbackModel;
+    let lastEvent = createdMs ?? 0;
+    let phase: Phase = 'idle';
+    let pendingStart: number | undefined;
+    let firstContent: number | undefined;
+
+    const stepRows = db.prepare('SELECT idx, step_type, status, metadata FROM steps ORDER BY idx ASC').all();
+    for (const row of stepRows) {
+      const idx = Number(row.idx);
+      const stepType = Number(row.step_type);
+      const status = Number(row.status);
+      if (!(row.metadata instanceof Uint8Array)) continue;
+      let step: DecodedStep;
+      try { step = decodeAntigravityStep(row.metadata); } catch { continue; }
+      const times = [step.createdMs, step.viewableMs, step.finishedGeneratingMs, step.completedMs, step.lastChunkMs, step.startedMs].filter((t): t is number => t !== undefined);
+      const stepLatest = times.length ? Math.max(...times) : undefined;
+      if (stepLatest !== undefined) {
+        if (createdMs !== undefined && stepLatest < createdMs - COPIED_HISTORY_MS) continue;
+        lastEvent = Math.max(lastEvent, stepLatest);
+      }
+
+      if (stepType !== STEP_PLANNER_RESPONSE) {
+        if (OPEN_STATUSES.has(status)) {
+          phase = 'tools';
+          pendingStart = undefined;
+          firstContent = undefined;
+        }
+        continue;
+      }
+
+      const model = stepModels.get(idx) ?? fallbackModel;
+      if (model !== '未知模型') latestModel = model;
+
+      if (OPEN_STATUSES.has(status)) {
+        phase = 'generating';
+        pendingStart = step.createdMs ?? step.startedMs;
+        firstContent = step.viewableMs;
+        continue;
+      }
+
+      const isDone = status === STATUS_DONE;
+      const isFailed = FAILED_STATUSES.has(status);
+      if (!isDone && !isFailed) continue;
+
+      const u = step.usage;
+      if (u) {
+        const end = step.finishedGeneratingMs ?? step.completedMs ?? step.lastChunkMs ?? step.createdMs;
+        if (end !== undefined && end >= now - 1800000 && end <= now) {
+          const totalOutput = u.output > 0 ? u.output : u.thinking + u.response;
+          const totalInput = u.input + u.cacheRead;
+          samples.push({
+            key: `antigravity:${u.key ?? `${convId}:${idx}`}`,
+            start: isDone ? (step.createdMs ?? step.startedMs) : undefined,
+            firstContent: isDone ? step.viewableMs : undefined,
+            end,
+            output: totalOutput,
+            input: totalInput,
+            inputKnown: true,
+            cachedInput: u.cacheRead,
+            cacheWriteInput: 0,
+            model
+          });
+        }
+      }
+      phase = 'idle';
+      pendingStart = undefined;
+      firstContent = undefined;
+    }
+
+    if (executorTerminated) {
+      phase = 'idle';
+      pendingStart = undefined;
+      firstContent = undefined;
+    }
+
+    return {
+      source: 'antigravity',
+      file: dbPath,
+      id: `antigravity:${convId}`,
+      cwd,
+      model: latestModel,
+      phase,
+      pendingStart,
+      firstContent,
+      lastEvent,
+      samples
+    };
+  } catch {
+    return undefined;
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
+  }
+}
+
+function runCommandAsync(bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string | undefined> {
+  return new Promise(resolve => {
+    execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 512 * 1024, windowsHide: true }, (err, stdout) => {
+      if (err && !stdout) { resolve(undefined); return; }
+      resolve(typeof stdout === 'string' ? stdout : undefined);
+    });
+  });
+}
+
+/** 只读 Antigravity 来源：读取 SQLite 对话数据库（含 #77/#78）并支持 agy 用量报告额度兜底。 */
+export class AntigravitySource implements SourceProvider {
+  readonly kind = 'antigravity' as const;
+  private dbCache = new Map<string, { sig: string; session: Session }>();
+  private lastScanAt = 0;
+  private cachedSessions: Session[] = [];
+  private cachedQuota: QuotaSnapshot | undefined;
+  private lastAgyCheck = 0;
+  private agyRunning = false;
+  private agySupported: boolean | undefined;
+  private disposed = false;
+
+  constructor(
+    private readonly stores: string[] = resolveAntigravityStores(),
+    private readonly enableAgyFallback = true
+  ) {}
+
+  async poll(options: MonitorOptions, force: boolean, now: number): Promise<SourcePollResult> {
+    if (this.disposed) return { sessions: [], readErrors: 0, limited: false };
+    if (force || now - this.lastScanAt >= 2000) {
+      this.lastScanAt = now;
+      await this.scanStores(options, now);
+    }
+    if (this.enableAgyFallback && !this.agyRunning && (force || now - this.lastAgyCheck >= AGY_POLL_INTERVAL_MS)) {
+      this.lastAgyCheck = now;
+      void this.probeAgyUsage(now);
+    }
+    return { sessions: this.cachedSessions, quota: this.cachedQuota, readErrors: 0, limited: false };
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.dbCache.clear();
+  }
+
+  private async scanStores(options: MonitorOptions, now: number): Promise<void> {
+    const cutoff = now - options.scanDays * 86400000;
+    const candidates: { file: string; mtime: number; sig: string }[] = [];
+
+    for (const store of this.stores) {
+      // 绝不读取 *-backup 备份目录。
+      if (path.basename(store).toLowerCase().endsWith('-backup')) continue;
+      const convDir = path.join(store, 'conversations');
+      let entries;
+      try {
+        const st = await fs.lstat(convDir);
+        if (!st.isDirectory() || st.isSymbolicLink()) continue;
+        entries = await fs.readdir(convDir, { withFileTypes: true });
+      } catch { continue; }
+      for (const entry of entries) {
+        if (!entry.isFile() || entry.isSymbolicLink() || !UUID_DB_RE.test(entry.name)) continue;
+        const full = path.join(convDir, entry.name);
+        try {
+          const st = await fs.lstat(full);
+          const walSt = await fs.lstat(`${full}-wal`).catch(() => undefined);
+          const mtime = Math.max(st.mtimeMs, walSt?.mtimeMs ?? 0);
+          if (mtime < cutoff && !this.dbCache.has(full)) continue;
+          const sig = `${st.size}:${st.mtimeMs}:${walSt?.size ?? 0}:${walSt?.mtimeMs ?? 0}`;
+          candidates.push({ file: full, mtime, sig });
+        } catch { /* ignore */ }
+      }
+    }
+
+    candidates.sort((a, b) => b.mtime - a.mtime);
+    const active = candidates.slice(0, MAX_TRACKED_DBS);
+    const keep = new Set(active.map(c => c.file));
+    for (const key of this.dbCache.keys()) if (!keep.has(key)) this.dbCache.delete(key);
+
+    const sessions: Session[] = [];
+    for (const item of active) {
+      if (this.disposed) break;
+      const cached = this.dbCache.get(item.file);
+      if (cached && cached.sig === item.sig) {
+        sessions.push(cached.session);
+        continue;
+      }
+      const parsed = readAntigravityDb(item.file, now);
+      if (parsed) {
+        this.dbCache.set(item.file, { sig: item.sig, session: parsed });
+        sessions.push(parsed);
+      }
+    }
+    this.cachedSessions = sessions;
+  }
+
+  private async probeAgyUsage(now: number): Promise<void> {
+    if (this.disposed || this.agyRunning) return;
+    this.agyRunning = true;
+    try {
+      const bin = process.platform === 'win32' ? 'agy.exe' : 'agy';
+      const childEnv: NodeJS.ProcessEnv = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+      if (this.agySupported === undefined) {
+        const verOut = await runCommandAsync(bin, ['--version'], childEnv, 5000);
+        if (!verOut) return; // 失败或超时不缓存，下轮重试
+        this.agySupported = isAgyVersionSupported(verOut);
+      }
+      if (!this.agySupported || this.disposed) return;
+      const out = await runCommandAsync(bin, ['-p', '/usage', '--output-format', 'json', '--print-timeout', '30s'], childEnv, 35000);
+      if (out && !this.disposed) {
+        const snap = parseAgyUsageReport(out, now);
+        if (snap) this.cachedQuota = snap;
+      }
+    } catch {
+      // agy 不存在或未登录时静默跳过。
+    } finally {
+      this.agyRunning = false;
+    }
+  }
+}

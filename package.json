@@ -187,6 +187,18 @@
           "default": true,
           "description": "%config.sources.claude%",
           "scope": "machine"
+        },
+        "codexSpeed.sources.antigravity": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.sources.antigravity%",
+          "scope": "machine"
+        },
+        "codexSpeed.sources.qoder": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.sources.qoder%",
+          "scope": "machine"
         }
       }
     }
