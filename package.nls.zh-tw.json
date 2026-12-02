@@ -27,5 +27,6 @@
   "config.statusBarQuota.used": "在狀態列顯示已用百分比（預設）。",
   "config.statusBarQuota.remaining": "在狀態列顯示剩餘百分比。",
   "config.sources.codebuddy": "自動偵測並唯讀解析 CodeBuddy Code CLI 工作階段日誌（$CODEBUDDY_CONFIG_DIR 或 ~/.codebuddy/projects），目錄不存在時靜默略過。",
-  "config.sources.openbitfun": "自動偵測並唯讀解析 OpenBitFun 用量帳本與工作階段計時檔案（不讀取 config/app.json），目錄不存在時靜默略過。"
+  "config.sources.openbitfun": "自動偵測並唯讀解析 OpenBitFun 用量帳本與工作階段計時檔案（不讀取 config/app.json），目錄不存在時靜默略過。",
+  "config.sources.claude": "自動偵測並唯讀解析 Claude Code 工作階段日誌與本機用量快取額度（不讀取登入憑證，不請求 API），目錄不存在時靜默略過。"
 }

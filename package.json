@@ -181,6 +181,12 @@
           "default": true,
           "description": "%config.sources.openbitfun%",
           "scope": "machine"
+        },
+        "codexSpeed.sources.claude": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.sources.claude%",
+          "scope": "machine"
         }
       }
     }

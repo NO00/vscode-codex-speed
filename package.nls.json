@@ -27,5 +27,6 @@
   "config.statusBarQuota.used": "Show used percentage in the status bar (default).",
   "config.statusBarQuota.remaining": "Show remaining percentage in the status bar.",
   "config.sources.codebuddy": "Auto-detect and read CodeBuddy Code CLI session logs ($CODEBUDDY_CONFIG_DIR or ~/.codebuddy/projects). Silently skipped when absent.",
-  "config.sources.openbitfun": "Auto-detect and read OpenBitFun usage ledger and session timing files. Never reads config/app.json. Silently skipped when absent."
+  "config.sources.openbitfun": "Auto-detect and read OpenBitFun usage ledger and session timing files. Never reads config/app.json. Silently skipped when absent.",
+  "config.sources.claude": "Auto-detect and read Claude Code session JSONL logs and local cachedUsageUtilization quota (no credentials or API calls). Silently skipped when absent."
 }
