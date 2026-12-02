@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readQuota, summarizeQuota } from '../../src/metrics/quota';
+import { formatRelativeDuration, formatStatusBarQuota, quotaDisplayPercent, quotaWindowLabel, readQuota, summarizeQuota } from '../../src/metrics/quota';
 import { DashboardHistory } from '../../src/dashboard/model';
 import { calculate } from '../../src/engine';
 import { CodexParser } from '../../src/parser';
@@ -67,4 +67,36 @@ test('旧快照保留并标记过期，跨越重置时刻不凭时钟猜测零�
   const summary = summarizeQuota([parser], 5000000);
   assert.equal(summary.state, 'stale'); assert.equal(summary.snapshot!.windows[0]!.usedPercent, 23.2);
   assert.deepEqual(summarizeQuota([], 5000000), { state: 'unavailable' });
+});
+
+test('状态栏额度块按上游 #81 规范支持已用/剩余、95% 预警与过期标记', () => {
+  const fresh = {
+    state: 'fresh' as const,
+    snapshot: {
+      observed: 1000000,
+      plan: 'pro',
+      windows: [
+        { kind: 'fiveHour' as const, minutes: 300, usedPercent: 23.4, resetsAt: 1000000 + 3660000 },
+        { kind: 'sevenDay' as const, minutes: 10080, usedPercent: 96, resetsAt: 1000000 + 90000000 },
+        { kind: 'other' as const, label: 'Fable 7d', minutes: 10080, usedPercent: 12 }
+      ]
+    }
+  };
+  assert.equal(formatStatusBarQuota(fresh, 'off'), undefined);
+  assert.equal(formatStatusBarQuota({ state: 'unavailable' }, 'used'), undefined);
+  const used = formatStatusBarQuota(fresh, 'used')!;
+  assert.equal(used.text, '5h 23% 7d 96%');
+  assert.equal(used.critical, true);
+  assert.equal(used.stale, false);
+  const rem = formatStatusBarQuota(fresh, 'remaining')!;
+  assert.equal(rem.text, '5h 77% 7d 4%');
+  assert.equal(rem.critical, true);
+  const stale = formatStatusBarQuota({ state: 'stale', snapshot: { observed: 1000, windows: [{ kind: 'fiveHour', minutes: 300, usedPercent: 40 }] } }, 'used')!;
+  assert.equal(stale.text, '5h 40% $(history)');
+  assert.equal(stale.critical, false);
+  assert.equal(stale.stale, true);
+  assert.equal(quotaWindowLabel({ kind: 'other', label: 'Fable 7d', minutes: 10080, usedPercent: 10 }), 'Fable 7d');
+  assert.equal(quotaDisplayPercent(105, 'remaining'), 0);
+  assert.equal(formatRelativeDuration(3660000), '1h 1m');
+  assert.equal(formatRelativeDuration(90000000), '1d 1h');
 });

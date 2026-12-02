@@ -21,5 +21,9 @@
   "config.scanDays": "Discover logs modified within this many days; already discovered older sessions remain tracked.",
   "config.showEstimates": "Estimate generation speed from recent measured rates and prefix it with ~. When disabled, wait for new measured counts during generation.",
   "config.priceOverrides": "Per-model USD prices per million tokens: input, cachedInput, output. Exact model IDs override offline Standard prices; optional longContext specifies threshold and multipliers. Changes reprice retained usage immediately. This estimates API equivalent, not actual billing.",
-  "config.priceOverrides.cacheWrites": "Whether this model has a separate cache-write tariff. Known models inherit the official policy; unknown models default to true. Set false only when the model has no separate write tariff. Missing write counts otherwise leave uncached input unpriced."
+  "config.priceOverrides.cacheWrites": "Whether this model has a separate cache-write tariff. Known models inherit the official policy; unknown models default to true. Set false only when the model has no separate write tariff. Missing write counts otherwise leave uncached input unpriced.",
+  "config.statusBarQuota": "Show subscription quota percentages (first two windows, e.g. 5h / 7d) next to the speed reading in the status bar. Usage at or above 95% highlights in red; snapshots older than 1 hour show a stale marker. Hover tooltip always shows full quota details when available.",
+  "config.statusBarQuota.off": "Hide quota from the status bar (still shown in hover tooltip and dashboard).",
+  "config.statusBarQuota.used": "Show used percentage in the status bar (default).",
+  "config.statusBarQuota.remaining": "Show remaining percentage in the status bar."
 }

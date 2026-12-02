@@ -13,6 +13,8 @@ import { DashboardPanel, DashboardPayload } from './dashboard/panel';
 import { UsageIndex } from './history';
 import { usageRange, validTimeZone } from './history/ranges';
 import { createPriceBook } from './cost/catalog';
+import { formatRelativeDuration, formatStatusBarQuota, quotaDisplayPercent, quotaWindowLabel } from './metrics/quota';
+import type { StatusBarQuotaMode } from './metrics/types';
 
 /** 使用客户端显示语言；Remote SSH 宿主不读取服务器系统语言。 */
 let translate: Translate = vscode.l10n.t;
@@ -43,22 +45,30 @@ function readOptions(): MonitorOptions {
   };
 }
 
-/** 将当前计算结果映射为状态栏文字，历史调用不回填实时速度。 */
-export function statusText(state: MonitorState): string {
+/** 读取状态栏额度显示模式；非法配置安全回退为已用百分比。 */
+function readQuotaMode(): StatusBarQuotaMode {
+  const mode = vscode.workspace.getConfiguration('codexSpeed').get<string>('statusBarQuota', 'used');
+  return mode === 'off' || mode === 'remaining' || mode === 'used' ? mode : 'used';
+}
+
+/** 将当前计算结果映射为状态栏文字，历史调用不回填实时速度；可选附加额度周期百分比。 */
+export function statusText(state: MonitorState, quotaMode: StatusBarQuotaMode = 'off'): string {
   if (state.error) return `$(warning) Codex ${t('Logs')}`;
   const s = state.snapshot;
-  if (s.sessions === 0) return '$(pulse) Codex -- tok/s';
+  const quota = formatStatusBarQuota(state.quota, quotaMode);
+  const quotaSuffix = quota ? ` · ${quota.text}` : '';
+  if (s.sessions === 0) return `$(pulse) Codex -- tok/s${quotaSuffix}`;
   const number = s.rate.toFixed(1);
   const suffix = s.active > 1 ? ` · ${t('{0} agents', s.active)}` : '';
   const limit = state.limited ? ` · ${t('Partial')}` : '';
-  if (s.kind === 'estimated') return `$(pulse) Codex ~${number} tok/s${suffix}${limit}`;
-  if (s.kind === 'waiting') return `$(pulse) Codex -- tok/s · ${t('Waiting for counts')}${suffix}${limit}`;
-  if (s.kind === 'tools') return `$(tools) Codex 0.0 tok/s · ${t('Tools')}${limit}`;
-  return `$(pulse) Codex ${number} tok/s${suffix}${limit}`;
+  if (s.kind === 'estimated') return `$(pulse) Codex ~${number} tok/s${suffix}${limit}${quotaSuffix}`;
+  if (s.kind === 'waiting') return `$(pulse) Codex -- tok/s · ${t('Waiting for counts')}${suffix}${limit}${quotaSuffix}`;
+  if (s.kind === 'tools') return `$(tools) Codex 0.0 tok/s · ${t('Tools')}${limit}${quotaSuffix}`;
+  return `$(pulse) Codex ${number} tok/s${suffix}${limit}${quotaSuffix}`;
 }
 
 /** 构造纯文本内容的 Markdown tooltip，日志中的模型和路径不会被当成命令执行。 */
-export function tooltip(state: MonitorState, options: MonitorOptions, host: string): vscode.MarkdownString {
+export function tooltip(state: MonitorState, options: MonitorOptions, host: string, quotaMode: StatusBarQuotaMode = 'used', now = Date.now()): vscode.MarkdownString {
   const tip = new vscode.MarkdownString();
   tip.appendMarkdown('### VSCode Codex Speed\n\n');
   const s = state.snapshot;
@@ -70,6 +80,21 @@ export function tooltip(state: MonitorState, options: MonitorOptions, host: stri
   tip.appendText(t('Output speed: {0} tok/s\n{1}\nSessions: {2} · generating: {3}\n', `${s.kind === 'estimated' ? '~' : ''}${s.rate.toFixed(1)}`, source, s.sessions, s.active));
   if (s.estimatedShare > 0) tip.appendText(t('Measured {0} · estimated {1} tok/s ({2}%)\n', s.measuredRate.toFixed(1), s.estimatedRate.toFixed(1), Math.round(s.estimatedShare * 100)));
   if (s.latest && measured(s.latest)) tip.appendText(t('Model: {0}\n', s.latest.model === '未知模型' ? t('Unknown model') : s.latest.model));
+  if (state.quota && state.quota.state !== 'unavailable' && state.quota.snapshot?.windows.length) {
+    const snap = state.quota.snapshot;
+    const displayMode = quotaMode === 'remaining' ? 'remaining' : 'used';
+    const modeWord = displayMode === 'remaining' ? t('remaining') : t('used');
+    const items = snap.windows.map(window => {
+      const pct = `${quotaDisplayPercent(window.usedPercent, displayMode)}% ${modeWord}`;
+      const reset = window.resetsAt !== undefined
+        ? (window.resetsAt > now ? t('resets in {0}', formatRelativeDuration(window.resetsAt - now)) : t('reset passed'))
+        : '';
+      return reset ? `${quotaWindowLabel(window)} ${pct} (${reset})` : `${quotaWindowLabel(window)} ${pct}`;
+    });
+    const age = t('updated {0} ago', formatRelativeDuration(Math.max(0, now - snap.observed)));
+    const detail = `${items.join(' · ')} [${state.quota.state === 'stale' ? `${t('stale')}, ${age}` : age}]`;
+    tip.appendText(snap.plan ? t('Quota ({0}): {1}\n', snap.plan, detail) : t('Quota: {0}\n', detail));
+  }
   tip.appendText(t('Host: {0}\n', host));
   if (state.notice) tip.appendText(`\n${state.notice}\n`);
   if (state.limited) tip.appendText(t('Scan limit reached. Only some sessions are shown.'));
@@ -132,9 +157,12 @@ export function activate(context: vscode.ExtensionContext): void {
       const result = await current.tick(force);
       if (monitor !== current || disposed) return;
       state = result;
-      bar.text = statusText(result);
-      bar.tooltip = tooltip(result, options, host);
-      bar.backgroundColor = result.error ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
+      const quotaMode = readQuotaMode();
+      const quotaBadge = formatStatusBarQuota(result.quota, quotaMode);
+      bar.text = statusText(result, quotaMode);
+      bar.tooltip = tooltip(result, options, host, quotaMode);
+      bar.backgroundColor = result.error ? new vscode.ThemeColor('statusBarItem.warningBackground')
+        : quotaBadge?.critical ? new vscode.ThemeColor('statusBarItem.errorBackground') : undefined;
       bar.accessibilityInformation = { label: bar.text.replace(/\$\([^)]+\)/g, '') };
       dashboard.update();
       // 历史回填有独立字节预算，完成后更新面板，但不阻塞当前速度显示。

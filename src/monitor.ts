@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { calculate } from './engine';
+import { summarizeQuota } from './metrics/quota';
+import type { QuotaSummary } from './metrics/types';
 import { TranscriptTailer } from './tailer';
 import { Log, MonitorOptions, Snapshot } from './types';
 import { formatMessage, Translate } from './localization';
@@ -19,6 +21,8 @@ export function errorCode(error: unknown): string {
 export interface MonitorState {
   /** 与时钟对应的速率快照。 */
   snapshot: Snapshot;
+  /** 最近一次有效的全主机账户额度快照。 */
+  quota?: QuotaSummary;
   /** 人可读的运行提示；无问题时为空。 */
   notice: string;
   /** 是否存在权限或输入路径错误。 */
@@ -73,8 +77,11 @@ export class CodexMonitor {
         else { readErrors++; this.log(this.t('Failed to read session: {0}', errorCode(error))); }
       }
     }
-    const snapshot = calculate([...this.tailers.values()].map(t => t.parser), this.options, this.clock());
-    return { snapshot, notice: readErrors ? this.t('Cannot read {0} log files. Check permissions on this host.', readErrors) : this.notice, error: this.error || readErrors > 0, limited: this.limited };
+    const sessions = [...this.tailers.values()].map(t => t.parser);
+    const snapshotNow = this.clock();
+    const snapshot = calculate(sessions, this.options, snapshotNow);
+    const quota = summarizeQuota(sessions, snapshotNow);
+    return { snapshot, quota, notice: readErrors ? this.t('Cannot read {0} log files. Check permissions on this host.', readErrors) : this.notice, error: this.error || readErrors > 0, limited: this.limited };
   }
 
   /** 不跟随符号链接的有界发现；按 mtime 选择，因此恢复旧会话也可被发现。 */

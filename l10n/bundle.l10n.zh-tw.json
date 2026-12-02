@@ -142,5 +142,12 @@
   "The cache was rebuilt from available logs.": "快取已從可用日誌重新建立。",
   "Time zone": "時區",
   "History is retained for 30 days. Only uncompressed session JSONL files are indexed.": "歷史保留 30 天，僅索引未壓縮的 session JSONL 日誌。",
-  "Session counts use the selected usage period; activity uses recent log events.": "工作階段用量跟隨所選統計範圍，活動狀態依據近期日誌事件。"
+  "Session counts use the selected usage period; activity uses recent log events.": "工作階段用量跟隨所選統計範圍，活動狀態依據近期日誌事件。",
+  "remaining": "剩餘",
+  "resets in {0}": "{0}後重設",
+  "reset passed": "重設時間已到",
+  "updated {0} ago": "{0}前更新",
+  "stale": "舊快照",
+  "Quota ({0}): {1}\n": "額度（{0}）：{1}\n",
+  "Quota: {0}\n": "額度：{0}\n"
 }

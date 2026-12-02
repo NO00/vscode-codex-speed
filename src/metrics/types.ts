@@ -1,7 +1,12 @@
-/** 订阅周期只来自 Codex 的 rate_limits，不推测套餐的金额上限。 */
+/** 状态栏订阅额度展示模式：关闭、已用百分比或剩余百分比。 */
+export type StatusBarQuotaMode = 'off' | 'used' | 'remaining';
+
+/** 订阅周期只来自 Codex 或其他来源的额度快照，不推测套餐的金额上限。 */
 export interface QuotaWindow {
   /** 五小时、每周或厂商另行报告的周期。 */
   kind: 'fiveHour' | 'sevenDay' | 'other';
+  /** 可选窗口标签（如单模型周额度 Fable 7d）。 */
+  label?: string;
   /** 规范化后的周期分钟数。 */
   minutes: number;
   /** 厂商记录的已用百分比；界面绘制时限制到 0–100。 */

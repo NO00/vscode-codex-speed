@@ -21,5 +21,9 @@
   "config.scanDays": "尋找最近多少天內更新的日誌；仍會繼續追蹤已找到的舊工作階段。",
   "config.showEstimates": "生成中使用近期實測速率估算，並在數字前顯示 ~。關閉後在生成中等待新的實測記錄。",
   "config.priceOverrides": "依模型設定每百萬 token 的美元單價：input（一般輸入）、cachedInput（快取輸入）、output（輸出）。精確模型名稱覆蓋離線標準單價；可選 longContext 設定閾值及倍率。改價立即重算保留用量，僅估算 API 等值費用，不代表實際帳單。",
-  "config.priceOverrides.cacheWrites": "此模型是否獨立計收快取寫入費用。已知模型繼承官方規則，未知模型預設 true；僅確認模型沒有獨立寫入價時設為 false。否則缺少寫入計數時不替剩餘輸入猜價。"
+  "config.priceOverrides.cacheWrites": "此模型是否獨立計收快取寫入費用。已知模型繼承官方規則，未知模型預設 true；僅確認模型沒有獨立寫入價時設為 false。否則缺少寫入計數時不替剩餘輸入猜價。",
+  "config.statusBarQuota": "在狀態列速度讀數旁顯示訂閱額度百分比（前兩個週期，如 5h / 7d）。用量達 95% 時標紅預警，超過 1 小時未更新顯示過期標記；懸浮提示在有資料時始終顯示額度明細與重設倒數。",
+  "config.statusBarQuota.off": "不在狀態列顯示額度（懸浮提示與儀表板仍可見）。",
+  "config.statusBarQuota.used": "在狀態列顯示已用百分比（預設）。",
+  "config.statusBarQuota.remaining": "在狀態列顯示剩餘百分比。"
 }

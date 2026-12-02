@@ -1,5 +1,12 @@
 import type { Session } from '../types';
-import { QuotaSnapshot, QuotaSummary, QuotaWindow } from './types';
+import { QuotaSnapshot, QuotaSummary, QuotaWindow, StatusBarQuotaMode } from './types';
+
+/** 状态栏额度块输出，保留高用量告警和过期标记供 UI 着色。 */
+export interface StatusBarQuotaView {
+  text: string;
+  critical: boolean;
+  stale: boolean;
+}
 
 /** 不接受字符串数字、无限值或数组作为厂商元数据。 */
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -39,4 +46,42 @@ export function summarizeQuota(sessions: Session[], now: number): QuotaSummary {
     if (quota && quota.observed <= now && (!snapshot || quota.observed > snapshot.observed)) snapshot = quota;
   }
   return snapshot ? { state: now - snapshot.observed > 3600000 ? 'stale' : 'fresh', snapshot } : { state: 'unavailable' };
+}
+
+/** 规范化周期短标签，对齐上游 5h / 7d 展示习惯。 */
+export function quotaWindowLabel(window: QuotaWindow): string {
+  if (window.label) return window.label;
+  if (window.kind === 'fiveHour') return '5h';
+  if (window.kind === 'sevenDay') return '7d';
+  if (window.minutes % 1440 === 0) return `${window.minutes / 1440}d`;
+  if (window.minutes % 60 === 0) return `${window.minutes / 60}h`;
+  return `${window.minutes}m`;
+}
+
+/** 计算当前模式下的展示百分比，限制在 0–100 整数范围内。 */
+export function quotaDisplayPercent(usedPercent: number, mode: Exclude<StatusBarQuotaMode, 'off'>): number {
+  const clamped = Math.max(0, Math.min(100, usedPercent));
+  return Math.round(mode === 'remaining' ? 100 - clamped : clamped);
+}
+
+/** 按上游 #81 规范构造状态栏额度片段：最多前两个周期，≥95% 标记告警，超 1 小时标记过期。 */
+export function formatStatusBarQuota(summary: QuotaSummary | undefined, mode: StatusBarQuotaMode): StatusBarQuotaView | undefined {
+  if (mode === 'off' || !summary || summary.state === 'unavailable' || !summary.snapshot?.windows.length) return undefined;
+  const shown = summary.snapshot.windows.slice(0, 2);
+  const parts = shown.map(window => `${quotaWindowLabel(window)} ${quotaDisplayPercent(window.usedPercent, mode)}%`);
+  const stale = summary.state === 'stale';
+  const critical = shown.some(window => window.usedPercent >= 95);
+  return { text: `${parts.join(' ')}${stale ? ' $(history)' : ''}`, critical, stale };
+}
+
+/** 格式化相对重置倒计时或距今时长，供状态栏悬浮提示使用。 */
+export function formatRelativeDuration(ms: number): string {
+  const minutes = Math.max(0, Math.round(ms / 60000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  if (hours < 24) return remMinutes ? `${hours}h ${remMinutes}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours ? `${days}d ${remHours}h` : `${days}d`;
 }

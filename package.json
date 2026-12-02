@@ -161,6 +161,14 @@
           "default": true,
           "description": "%config.showEstimates%",
           "scope": "machine"
+        },
+        "codexSpeed.statusBarQuota": {
+          "type": "string",
+          "enum": ["off", "used", "remaining"],
+          "enumDescriptions": ["%config.statusBarQuota.off%", "%config.statusBarQuota.used%", "%config.statusBarQuota.remaining%"],
+          "default": "used",
+          "description": "%config.statusBarQuota%",
+          "scope": "machine"
         }
       }
     }
