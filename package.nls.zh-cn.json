@@ -25,5 +25,7 @@
   "config.statusBarQuota": "在状态栏速度读数旁显示订阅额度百分比（前两个周期，如 5h / 7d）。用量达到 95% 时标红预警，超过 1 小时未更新显示过期标记；悬浮提示在有数据时始终展示额度明细与重置倒计时。",
   "config.statusBarQuota.off": "不在状态栏显示额度（悬浮提示与仪表盘仍可见）。",
   "config.statusBarQuota.used": "在状态栏显示已用百分比（默认）。",
-  "config.statusBarQuota.remaining": "在状态栏显示剩余百分比。"
+  "config.statusBarQuota.remaining": "在状态栏显示剩余百分比。",
+  "config.sources.codebuddy": "自动探测并只读解析 CodeBuddy Code CLI 会话日志（$CODEBUDDY_CONFIG_DIR 或 ~/.codebuddy/projects），目录不存在时静默跳过。",
+  "config.sources.openbitfun": "自动探测并只读解析 OpenBitFun 用量账本与会话计时文件（不读取 config/app.json），目录不存在时静默跳过。"
 }

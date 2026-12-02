@@ -25,5 +25,7 @@
   "config.statusBarQuota": "Show subscription quota percentages (first two windows, e.g. 5h / 7d) next to the speed reading in the status bar. Usage at or above 95% highlights in red; snapshots older than 1 hour show a stale marker. Hover tooltip always shows full quota details when available.",
   "config.statusBarQuota.off": "Hide quota from the status bar (still shown in hover tooltip and dashboard).",
   "config.statusBarQuota.used": "Show used percentage in the status bar (default).",
-  "config.statusBarQuota.remaining": "Show remaining percentage in the status bar."
+  "config.statusBarQuota.remaining": "Show remaining percentage in the status bar.",
+  "config.sources.codebuddy": "Auto-detect and read CodeBuddy Code CLI session logs ($CODEBUDDY_CONFIG_DIR or ~/.codebuddy/projects). Silently skipped when absent.",
+  "config.sources.openbitfun": "Auto-detect and read OpenBitFun usage ledger and session timing files. Never reads config/app.json. Silently skipped when absent."
 }

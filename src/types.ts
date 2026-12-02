@@ -1,4 +1,5 @@
 import type { QuotaSnapshot } from './metrics/types';
+import type { SourceKind, SourceToggles } from './sources/types';
 
 /** 解析器识别的会话状态；工具执行不计入模型生成耗时。 */
 export type Phase = 'idle' | 'generating' | 'tools';
@@ -29,6 +30,8 @@ export interface Sample {
 
 /** 供速度引擎消费的会话快照，不保存对话内容。 */
 export interface Session {
+  /** 日志来源类型；缺省时视为 codex 以保持向后兼容。 */
+  source?: SourceKind;
   /** 当前日志文件的绝对路径。 */
   file: string;
   /** 会话身份，可用于识别复制历史和并行会话。 */
@@ -65,6 +68,8 @@ export interface MonitorOptions {
   workspaces: string[];
   /** 是否在生成中估算尚未完成的区间，实测与估算始终分别保留。 */
   showEstimates: boolean;
+  /** 附加自动探测来源开关；缺省时只使用传入的附加提供者列表。 */
+  sources?: SourceToggles;
 }
 
 /** UI 所需的测速结果，与 VS Code API 解耦以便回放验证。 */

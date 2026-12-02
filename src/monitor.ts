@@ -2,9 +2,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { calculate } from './engine';
 import { summarizeQuota } from './metrics/quota';
-import type { QuotaSummary } from './metrics/types';
+import type { QuotaSnapshot, QuotaSummary } from './metrics/types';
+import type { SourceProvider } from './sources/types';
 import { TranscriptTailer } from './tailer';
-import { Log, MonitorOptions, Snapshot } from './types';
+import { Log, MonitorOptions, Session, Snapshot } from './types';
 import { formatMessage, Translate } from './localization';
 
 /** 扫描文件及目录总量的硬上限，防止异常数据目录造成无界遍历。 */
@@ -35,6 +36,10 @@ export interface MonitorState {
 export class CodexMonitor {
   /** 当前跟踪文件，路径即状态身份。 */
   readonly tailers = new Map<string, TranscriptTailer>();
+  /** 附加来源最近一次轮询得到的会话快照。 */
+  private extraSessions: Session[] = [];
+  /** 附加来源上报的独立账户额度快照。 */
+  private extraQuotas: QuotaSnapshot[] = [];
   /** 下一次目录发现的时间；已知文件每次轮询仍会增量读取。 */
   private nextDiscovery = 0;
   /** 路径或读取问题的最近提示。 */
@@ -49,7 +54,34 @@ export class CodexMonitor {
   private disposed = false;
 
   /** 注入配置、诊断接口和确定性时钟，便于文件追加回放。 */
-  constructor(readonly options: MonitorOptions, private readonly log: Log, private readonly clock: () => number = Date.now, private readonly t: Translate = formatMessage) {}
+  constructor(
+    readonly options: MonitorOptions,
+    private readonly log: Log,
+    private readonly clock: () => number = Date.now,
+    private readonly t: Translate = formatMessage,
+    private readonly extraProviders: SourceProvider[] = []
+  ) {}
+
+  /** 返回 Codex 与所有已启用附加来源的汇总会话列表。 */
+  allSessions(): Session[] {
+    return [...[...this.tailers.values()].map(t => t.parser), ...this.extraSessions];
+  }
+
+  /** 返回包含附加来源独立额度的汇总快照。 */
+  currentQuota(now = this.clock()): QuotaSummary {
+    const virtualQuotaSessions: Session[] = this.extraQuotas.map((quota, index) => ({
+      file: `quota:${index}`,
+      id: `quota:${index}`,
+      cwd: '',
+      model: '',
+      phase: 'idle',
+      pendingStart: undefined,
+      quota,
+      lastEvent: quota.observed,
+      samples: []
+    }));
+    return summarizeQuota([...this.allSessions(), ...virtualQuotaSessions], now);
+  }
 
   /** 串行刷新，目录缺失时继续重试，允许 Codex 之后首次启动。 */
   tick(force = false): Promise<MonitorState> {
@@ -59,7 +91,10 @@ export class CodexMonitor {
   }
 
   /** 停止计时器之外的文件遍历与增量读取。 */
-  dispose(): void { this.disposed = true; }
+  dispose(): void {
+    this.disposed = true;
+    for (const provider of this.extraProviders) provider.dispose();
+  }
 
   /** 读取新日志后计算快照；单个坏文件不会中断其他 agent。 */
   private async update(force: boolean): Promise<MonitorState> {
@@ -77,11 +112,33 @@ export class CodexMonitor {
         else { readErrors++; this.log(this.t('Failed to read session: {0}', errorCode(error))); }
       }
     }
-    const sessions = [...this.tailers.values()].map(t => t.parser);
+    const extraSessions: Session[] = [];
+    const extraQuotas: QuotaSnapshot[] = [];
+    let extraLimited = false;
+    for (const provider of this.extraProviders) {
+      if (this.disposed) break;
+      try {
+        const res = await provider.poll(this.options, force, now);
+        extraSessions.push(...res.sessions);
+        if (res.quota) extraQuotas.push(res.quota);
+        readErrors += res.readErrors;
+        if (res.limited) extraLimited = true;
+      } catch {
+        // 单个附加来源异常不影响 Codex 与其余来源监控。
+      }
+    }
+    this.extraSessions = extraSessions;
+    this.extraQuotas = extraQuotas;
+    const sessions = this.allSessions();
     const snapshotNow = this.clock();
     const snapshot = calculate(sessions, this.options, snapshotNow);
-    const quota = summarizeQuota(sessions, snapshotNow);
-    return { snapshot, quota, notice: readErrors ? this.t('Cannot read {0} log files. Check permissions on this host.', readErrors) : this.notice, error: this.error || readErrors > 0, limited: this.limited };
+    const quota = this.currentQuota(snapshotNow);
+    const hasOtherSessions = extraSessions.length > 0;
+    const codexMissingOnly = this.error && this.tailers.size === 0 && hasOtherSessions && readErrors === 0;
+    const notice = readErrors
+      ? this.t('Cannot read {0} log files. Check permissions on this host.', readErrors)
+      : codexMissingOnly ? '' : this.notice;
+    return { snapshot, quota, notice, error: (!codexMissingOnly && this.error) || readErrors > 0, limited: this.limited || extraLimited };
   }
 
   /** 不跟随符号链接的有界发现；按 mtime 选择，因此恢复旧会话也可被发现。 */

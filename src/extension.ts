@@ -15,6 +15,9 @@ import { usageRange, validTimeZone } from './history/ranges';
 import { createPriceBook } from './cost/catalog';
 import { formatRelativeDuration, formatStatusBarQuota, quotaDisplayPercent, quotaWindowLabel } from './metrics/quota';
 import type { StatusBarQuotaMode } from './metrics/types';
+import { CodeBuddySource } from './sources/codebuddy';
+import { OpenBitFunSource } from './sources/openbitfun';
+import type { SourceProvider, SourceToggles } from './sources/types';
 
 /** 使用客户端显示语言；Remote SSH 宿主不读取服务器系统语言。 */
 let translate: Translate = vscode.l10n.t;
@@ -35,14 +38,30 @@ export function resolveHome(configured: string, environment = process.env, home 
 /** 读取机器级配置，工作区项目无法偷偷替换 Codex 日志目录。 */
 function readOptions(): MonitorOptions {
   const config = vscode.workspace.getConfiguration('codexSpeed');
+  const sources: SourceToggles = {
+    codebuddy: config.get<boolean>('sources.codebuddy', true),
+    openbitfun: config.get<boolean>('sources.openbitfun', true),
+    claude: config.get<boolean>('sources.claude', true),
+    antigravity: config.get<boolean>('sources.antigravity', true),
+    qoder: config.get<boolean>('sources.qoder', true)
+  };
   return {
     home: resolveHome(config.get<string>('codexHome', '')),
     scanDays: Math.max(1, Math.min(30, config.get<number>('scanDays', 3))),
     pollIntervalMs: Math.max(500, Math.min(10000, config.get<number>('pollIntervalMs', 500))),
     scope: config.get<'all' | 'workspace'>('scope', 'all'),
     workspaces: (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath),
-    showEstimates: config.get<boolean>('showEstimates', true)
+    showEstimates: config.get<boolean>('showEstimates', true),
+    sources
   };
+}
+
+/** 根据用户开关构造自动探测来源列表；各来源缺失目录时均静默跳过。 */
+function createExtraProviders(sources?: SourceToggles): SourceProvider[] {
+  const list: SourceProvider[] = [];
+  if (sources?.codebuddy !== false) list.push(new CodeBuddySource());
+  if (sources?.openbitfun !== false) list.push(new OpenBitFunSource());
+  return list;
 }
 
 /** 读取状态栏额度显示模式；非法配置安全回退为已用百分比。 */
@@ -126,9 +145,10 @@ export function activate(context: vscode.ExtensionContext): void {
   /** 从现有只读监控器创建面板快照，隐藏时不会被调用。 */
   function dashboardPayload(): DashboardPayload {
     const snapshot = state?.snapshot ?? calculate([], options, Date.now());
-    const sessions = monitor ? [...monitor.tailers.values()].map(item => item.parser) : [];
+    const sessions = monitor ? monitor.allSessions() : [];
     const selectedRange = usageRange(vscode.workspace.getConfiguration('codexSpeed').get('usageRange', 'today'));
-    return { data: history.data(sessions, options, snapshot, Date.now(), usageIndex?.query(selectedRange, timeZone, options, sessions, prices), usageIndex?.status, prices),
+    const now = Date.now();
+    return { data: history.data(sessions, options, snapshot, now, usageIndex?.query(selectedRange, timeZone, options, sessions, prices), usageIndex?.status, prices, monitor?.currentQuota(now)),
       labels: dashboardMessages(t), locale: uiLanguage,
       selectedLanguage: vscode.workspace.getConfiguration('codexSpeed').get<string>('language', 'auto'),
       context: { host, home: options.home, scope: options.scope, notice: state?.notice ?? '', error: state?.error ?? false,
@@ -194,7 +214,7 @@ export function activate(context: vscode.ExtensionContext): void {
     history = new DashboardHistory();
     if (!vscode.workspace.getConfiguration('codexSpeed').get<boolean>('enabled', true)) { bar.hide(); void usageIndex.pause().then(() => dashboard.update()); dashboard.update(); return; }
     usageIndex.resume();
-    monitor = new CodexMonitor(options, message => logger.write(message), Date.now, t);
+    monitor = new CodexMonitor(options, message => logger.write(message), Date.now, t, createExtraProviders(options.sources));
     logger.write(t('Monitoring started: {0}; Codex Home={1}; scope={2}', host, options.home, options.scope));
     bar.text = `$(sync~spin) Codex ${t('Scanning')}`;
     bar.tooltip = t('Reading session logs under {0}', options.home);
@@ -219,7 +239,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (event.affectsConfiguration('codexSpeed.language')) configureLanguage();
       if (event.affectsConfiguration('codexSpeed.priceOverrides')) prices = createPriceBook(vscode.workspace.getConfiguration('codexSpeed').get('priceOverrides', {}));
       // 只切换语言时保留监控状态，强制刷新目录提示，无需重新扫描会话内容。
-      if (['enabled', 'codexHome', 'scope', 'pollIntervalMs', 'scanDays', 'showEstimates'].some(key => event.affectsConfiguration(`codexSpeed.${key}`))) restart();
+      if (['enabled', 'codexHome', 'scope', 'pollIntervalMs', 'scanDays', 'showEstimates', 'sources'].some(key => event.affectsConfiguration(`codexSpeed.${key}`))) restart();
       else void render(true);
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(restart),

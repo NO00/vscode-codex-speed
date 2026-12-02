@@ -14,6 +14,8 @@ import type { LatencySummary, ModelSpeed, QuotaSummary } from '../metrics/types'
 export interface SessionSummary {
   /** 合并镜像日志后的身份。 */
   id: string;
+  /** 会话来源标识。 */
+  source?: Session['source'];
   /** 工作目录末级名称。 */
   name: string;
   /** 服务器工作目录。 */
@@ -63,7 +65,7 @@ export interface DashboardData {
 /** 从已有解析结果重建三百秒曲线，不另开日志扫描、模型请求或计时器。 */
 export class DashboardHistory {
   /** 只有可见面板构造详情；保留旧快照参数兼容调用方，读数统一按 now 重算以保证模型守恒。 */
-  data(sessions: Session[], options: MonitorOptions, _previousSnapshot: Snapshot, now: number, historical?: UsageSummary, status?: HistoryStatus, prices: PriceBook = defaultPrices): DashboardData {
+  data(sessions: Session[], options: MonitorOptions, _previousSnapshot: Snapshot, now: number, historical?: UsageSummary, status?: HistoryStatus, prices: PriceBook = defaultPrices, quotaOverride?: QuotaSummary): DashboardData {
     const frame = calculateFrame(sessions, options, now, true);
     const selected = sessions.filter(session => options.scope === 'all' || inWorkspace(session.cwd, options.workspaces));
     const grouped = new Map<string, Session[]>();
@@ -83,7 +85,7 @@ export class DashboardHistory {
       }
       const active = current.lastEvent >= now - 300000 && current.lastEvent <= now;
       const rate = frame.agents.get(id)!;
-      rows.push({ id, name: path.basename(current.cwd.replace(/\\/g, '/')) || '', cwd: current.cwd,
+      rows.push({ id, source: current.source ?? 'codex', name: path.basename(current.cwd.replace(/\\/g, '/')) || '', cwd: current.cwd,
         model: current.model === '未知模型' ? '' : current.model, phase: active ? current.phase : 'idle',
         rate: rate.rate, kind: rate.kind, estimatedShare: rate.estimatedShare, input: [...own.values()].reduce((sum, sample) => sum + sample.input, 0),
         output: rate.output, responses: rate.responses, lastEvent: current.lastEvent });
@@ -98,7 +100,7 @@ export class DashboardHistory {
     let previous1 = 0, previous2 = 0, peak = frame.snapshot.rate;
     for (const point of points) { peak = Math.max(peak, (previous2 + previous1 + point.rate) / 3); previous2 = previous1; previous1 = point.rate; }
     // 仪表盘采用同一时钟重新计算的快照，避免上一轮状态栏快照与模型合计相差一次刷新。
-    return { now, snapshot: frame.snapshot, points, quota: summarizeQuota(sessions, now), latency: summarizeLatency(sessions, options.scope, options.workspaces, now), models: frame.models,
+    return { now, snapshot: frame.snapshot, points, quota: quotaOverride ?? summarizeQuota(sessions, now), latency: summarizeLatency(sessions, options.scope, options.workspaces, now), models: frame.models,
       sessions: rows.sort((a, b) => Number(b.phase !== 'idle') - Number(a.phase !== 'idle') || b.lastEvent - a.lastEvent),
       usage: { input: historical?.input ?? samples.reduce((sum, sample) => sum + sample.input, 0), output: historical?.output ?? samples.reduce((sum, sample) => sum + sample.output, 0),
         responses: historical?.responses ?? samples.length, average: historical?.average ?? (duration ? timed.reduce((sum, sample) => sum + sample.output, 0) * 1000 / duration : 0),

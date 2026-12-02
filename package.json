@@ -169,6 +169,18 @@
           "default": "used",
           "description": "%config.statusBarQuota%",
           "scope": "machine"
+        },
+        "codexSpeed.sources.codebuddy": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.sources.codebuddy%",
+          "scope": "machine"
+        },
+        "codexSpeed.sources.openbitfun": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.sources.openbitfun%",
+          "scope": "machine"
         }
       }
     }
