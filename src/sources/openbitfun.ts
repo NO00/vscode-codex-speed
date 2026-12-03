@@ -245,7 +245,7 @@ export class OpenBitFunSource implements SourceProvider {
         if (timed.kind === 'waiting') continue;
         if (rec.model !== '未知模型') latestModel = rec.model;
         lastEvent = Math.max(lastEvent, timed.end);
-        if (timed.end >= now - 1800000 && timed.end <= now) {
+        if (timed.end >= now - 30 * 86400000 && timed.end <= now) {
           samples.push({
             key: rec.key,
             start: timed.start,

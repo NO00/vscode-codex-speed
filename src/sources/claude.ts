@@ -219,7 +219,8 @@ export class ClaudeParser implements LineSessionParser {
   }
 
   private trimSamples(now: number): void {
-    while (this.samples.length > MERGE_CACHE_CAP || (this.samples[0] && this.samples[0].end < now - 1800000)) {
+    const retentionMs = 30 * 86400000;
+    while (this.samples.length > 10000 || (this.samples[0] && this.samples[0].end < now - retentionMs)) {
       this.samples.shift();
     }
   }

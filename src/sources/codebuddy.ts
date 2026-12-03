@@ -228,7 +228,8 @@ export class CodeBuddyParser implements LineSessionParser {
       sample.start = start;
       sample.firstContent = attempt.firstTokenMs !== undefined ? start + attempt.firstTokenMs : undefined;
     }
-    while (this.samples.length > 1000 || (this.samples[0] && this.samples[0].end < ts - 1800000)) {
+    const retentionMs = 30 * 86400000;
+    while (this.samples.length > 10000 || (this.samples[0] && this.samples[0].end < ts - retentionMs)) {
       const old = this.samples.shift();
       if (old) {
         this.byKey.delete(old.key);

@@ -774,8 +774,9 @@ function buildAntigravitySession(state: TrackedAntigravityDb, now: number): Sess
   }
 
   const samples: Sample[] = [];
+  const retentionMs = 30 * 86400000;
   for (const [key, entry] of state.samplesByKey) {
-    if (entry.sample.end < now - 1800000) {
+    if (entry.sample.end < now - retentionMs) {
       state.samplesByKey.delete(key);
     } else if (entry.sample.end <= now) {
       samples.push(entry.sample);

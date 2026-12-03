@@ -15,6 +15,7 @@ import {
 } from '../../src/sources/antigravity';
 import { MonitorOptions } from '../../src/types';
 import { calculate } from '../../src/engine';
+import { summarize } from '../../src/history/ranges';
 
 /** 构造标准 Protobuf varint / length-delimited 字段用于纯本地虚拟测试。 */
 function pbVarint(num: bigint | number): Buffer {
@@ -235,7 +236,7 @@ test('Antigravity WAL 增量游标轮询：打开状态的 WAL 写入无需依�
       CREATE TABLE executor_metadata(idx INTEGER, data BLOB);
       CREATE TABLE steps(idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB);
     `);
-    writer.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('t1', pbTimestamp(2, now - 60000));
+    writer.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('t1', pbTimestamp(2, now - 3 * 3600 * 1000));
     // 第一轮完成并终止于 idx=1（80 tok/s）
     const usage1 = Buffer.concat([pbUintField(2, 1000), pbUintField(3, 240), pbUintField(5, 500), pbBytesField(11, 'wal-r1')]);
     writer.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(1, 15, 3, Buffer.concat([pbTimestamp(1, now - 13000), pbTimestamp(7, now - 10000), pbBytesField(9, usage1)]));
@@ -267,6 +268,19 @@ test('Antigravity WAL 增量游标轮询：打开状态的 WAL 写入无需依�
     writer.prepare('UPDATE steps SET status = 3, metadata = ? WHERE idx = 3').run(Buffer.concat([pbTimestamp(1, now + 700), pbTimestamp(7, now + 2700), pbBytesField(9, usage2)]));
     const r4 = await src.poll(options, false, now + 2800);
     assert.equal(r4.sessions[0]!.samples.length, 2, 'open 步骤更新为 DONE 后必须重新读取并产出响应');
+
+    // 验证两小时前（超过 30 分钟但在今天内）的响应保留给“今天”用量统计，同时不影响 30 分钟实时测速窗口
+    const earlier = now - 2 * 3600 * 1000;
+    const usageOld = Buffer.concat([pbUintField(2, 5000), pbUintField(3, 500), pbUintField(5, 10000), pbBytesField(11, 'wal-earlier')]);
+    writer.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(4, 15, 3, Buffer.concat([pbTimestamp(1, earlier - 5000), pbTimestamp(7, earlier), pbBytesField(9, usageOld)]));
+    const r5 = await src.poll(options, false, now + 3400);
+    assert.equal(r5.sessions[0]!.samples.length, 3, '30 天内的历史响应应完整保留供今天/7天/30天统计');
+    const records = r5.sessions[0]!.samples.map(s => ({ ...s, cwd: r5.sessions[0]!.cwd, session: r5.sessions[0]!.id }));
+    const todaySummary = summarize(records, 'today', 'UTC', options, now + 3400);
+    assert.equal(todaySummary.responses, 3);
+    assert.equal(todaySummary.output, 240 + 300 + 500);
+    const live30m = calculate(r5.sessions, options, now + 3400);
+    assert.equal(live30m.responses, 2, '实时测速引擎仍应仅统计最近 30 分钟');
     src.dispose();
   } finally {
     try { writer?.close(); } catch { /* ignore */ }
