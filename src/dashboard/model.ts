@@ -55,7 +55,7 @@ export interface DashboardData {
   /** 过滤和合并后的会话列表。 */
   sessions: SessionSummary[];
   /** 可用记录的全局去重计数及加权平均速度。 */
-  usage: { input: number; output: number; responses: number; average: number; peak: number; range: UsageRange; from: number; timeZone: string };
+  usage: { input: number; output: number; responses: number; average: number; peak: number; todayPeak: number; todayPeakAt?: number; range: UsageRange; from: number; timeZone: string };
   /** 已完成响应的 API 等值费用，与当前速度估算分开计算。 */
   cost: CostSummary;
   /** 历史索引进度和完整性，与实时监控错误分开显示。 */
@@ -97,14 +97,21 @@ export class DashboardHistory {
     const duration = timed.reduce((sum, sample) => sum + sampleDuration(sample), 0);
     const points = frame.points;
     // 峰值采用每秒桶的三秒平均，并包含当前窗口读数，估算会随完成记录一起校正。
-    let previous1 = 0, previous2 = 0, peak = frame.snapshot.rate;
-    for (const point of points) { peak = Math.max(peak, (previous2 + previous1 + point.rate) / 3); previous2 = previous1; previous1 = point.rate; }
+    let previous1 = 0, previous2 = 0, peak = frame.snapshot.rate, peakAt: number | undefined = frame.snapshot.rate > 0 ? now : undefined;
+    for (const point of points) {
+      const avg = (previous2 + previous1 + point.rate) / 3;
+      if (avg > peak) { peak = avg; peakAt = point.time; }
+      previous2 = previous1; previous1 = point.rate;
+    }
+    const histTodayPeak = historical?.todayPeak ?? 0;
+    const todayPeak = Math.max(histTodayPeak, peak);
+    const todayPeakAt = todayPeak <= 0 ? undefined : (peak > histTodayPeak ? peakAt : historical?.todayPeakAt);
     // 仪表盘采用同一时钟重新计算的快照，避免上一轮状态栏快照与模型合计相差一次刷新。
     return { now, snapshot: frame.snapshot, points, quota: quotaOverride ?? summarizeQuota(sessions, now), latency: summarizeLatency(sessions, options.scope, options.workspaces, now), models: frame.models,
       sessions: rows.sort((a, b) => Number(b.phase !== 'idle') - Number(a.phase !== 'idle') || b.lastEvent - a.lastEvent),
       usage: { input: historical?.input ?? samples.reduce((sum, sample) => sum + sample.input, 0), output: historical?.output ?? samples.reduce((sum, sample) => sum + sample.output, 0),
         responses: historical?.responses ?? samples.length, average: historical?.average ?? (duration ? timed.reduce((sum, sample) => sum + sample.output, 0) * 1000 / duration : 0),
-        peak, range: historical?.range ?? '30m', from: historical?.from ?? now - 1800000, timeZone: historical?.timeZone ?? 'UTC' },
+        peak, todayPeak, todayPeakAt, range: historical?.range ?? '30m', from: historical?.from ?? now - 1800000, timeZone: historical?.timeZone ?? 'UTC' },
       cost: historical?.cost ?? estimateCost(samples, prices),
       history: status ?? { indexing: false, scanned: 0, total: 0, limited: false, readErrors: 0, cacheError: false, cacheReset: false, follower: false } };
   }

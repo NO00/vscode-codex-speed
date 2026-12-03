@@ -22,7 +22,7 @@ export function dashboardMessages(t: Translate): Record<string, string> {
     measuredPart: t('Measured part'), combined: t('Total including estimates'), estimateShare: t('Estimated share'),
     sessions: t('Sessions'), model: t('Model'), unknownModel: t('Unknown model'), unnamed: t('Unnamed session'),
     noSessions: t('No sessions in this scope yet.'), usage: t('Usage'), last30m: t('Last 30 minutes'), today: t('Today'), last7d: t('Last 7 days'), last30d: t('Last 30 days'), usageRange: t('Usage period'), input: t('Input tokens'), output: t('Output tokens'),
-    responses: t('Responses'), average: t('Average speed'), peak: t('5-minute peak'), usageNote: t('Available log records only. Input may include cached tokens. Average uses completed calls with known duration.'),
+    responses: t('Responses'), average: t('Average speed'), peak: t('5-minute peak'), todayPeak: t('Today peak'), usageNote: t('Available log records only. Input may include cached tokens. Average uses completed calls with known duration.'),
     estimateNote: t('~ includes estimates. Completed logs reconstruct past speed uniformly over each call; this is not per-token telemetry. Duration includes time to first token; output includes reasoning.'),
     host: t('Host'), directory: t('Directory'), scope: t('Scope'), all: t('All recent sessions on this host'), workspace: t('Current workspace'),
     refresh: t('Rescan logs'), settings: t('Settings'), language: t('Interface language'), auto: t('Follow VS Code'),

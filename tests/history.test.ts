@@ -203,3 +203,25 @@ test('建立锁时崩溃留下的过期空锁可以自动恢复', async () => te
   await cache.open(); await cache.claim();
   assert.equal(cache.owner, true); await cache.release();
 }));
+
+test('summarize 始终按今天实测记录计算今日三秒峰值与时刻，不受所选统计范围影响', () => {
+  const now = Date.parse('2026-10-26T10:00:00Z');
+  const peakStart = Date.parse('2026-10-26T02:15:00Z');
+  const records: UsageRecord[] = [
+    // 昨天的高峰（不应计入今日峰值）
+    { key: 'yesterday', start: Date.parse('2026-10-25T10:00:00Z'), end: Date.parse('2026-10-25T10:00:03Z'), input: 100, output: 1500, model: 'gpt-5', cwd: '/project', session: 'a' },
+    // 今天早些时候的三秒实测高峰：300 tok/s 持续 3 秒
+    { key: 'morning-peak', start: peakStart, end: peakStart + 3000, input: 100, output: 900, model: 'gpt-5', cwd: '/project', session: 'a' },
+    // 未定稿流式分片不应计入今日峰值
+    { key: 'unfinal', start: peakStart + 10000, end: peakStart + 13000, input: 100, output: 3000, model: 'gpt-5', cwd: '/project', session: 'a', final: false },
+    // 其它工作区的更高峰值在 workspace 模式下应被过滤
+    { key: 'other-ws', start: peakStart + 20000, end: peakStart + 23000, input: 100, output: 1800, model: 'gpt-5', cwd: '/other', session: 'b' },
+    // 最近 30 分钟内的较低速度调用：60 tok/s 持续 3 秒
+    { key: 'recent', start: now - 10000, end: now - 7000, input: 100, output: 180, model: 'gpt-5', cwd: '/project', session: 'a' }
+  ];
+  const recentOnly = summarize(records, '30m', 'UTC', { scope: 'workspace', workspaces: ['/project'] }, now);
+  assert.equal(recentOnly.responses, 1);
+  assert.equal(recentOnly.output, 180);
+  assert.equal(recentOnly.todayPeak, 300);
+  assert.equal(recentOnly.todayPeakAt, peakStart + 2000);
+});

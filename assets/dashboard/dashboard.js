@@ -236,7 +236,7 @@
     latest = payload;
     const { data, labels, context } = payload, snapshot = data.snapshot;
     document.documentElement.lang = payload.locale;
-    const mapping = { 'dashboard-title': 'console', 'live-label': 'live', 'curve-title': 'curve', 'range-60': 'oneMinute', 'range-120': 'twoMinutes', 'range-300': 'fiveMinutes', 'measured-label': 'measuredPart', 'estimated-label': 'combined', 'curve-note': 'curveNote', 'source-note': 'sourceNote', 'sessions-title': 'sessions', 'usage-title': 'usage', 'output-label': 'output', 'input-label': 'input', 'responses-label': 'responses', 'average-label': 'average', 'peak-label': 'peak', 'usage-note': 'usageNote', 'host-label': 'host', 'directory-label': 'directory', 'scope-label': 'scope', 'language-label': 'language', 'language-auto': 'auto', 'estimate-note': 'estimateNote', 'last-note': 'lastNote', 'stale-note': 'stale', 'privacy-note': 'noCosts', 'connection-title': 'connection', 'session-name-heading': 'sessions', 'session-model-heading': 'model', 'session-output-heading': 'output', 'session-rate-heading': 'rate', 'timezone-label': 'timeZone' };
+    const mapping = { 'dashboard-title': 'console', 'live-label': 'live', 'curve-title': 'curve', 'range-60': 'oneMinute', 'range-120': 'twoMinutes', 'range-300': 'fiveMinutes', 'measured-label': 'measuredPart', 'estimated-label': 'combined', 'curve-note': 'curveNote', 'source-note': 'sourceNote', 'sessions-title': 'sessions', 'usage-title': 'usage', 'output-label': 'output', 'input-label': 'input', 'responses-label': 'responses', 'average-label': 'average', 'peak-label': 'peak', 'today-peak-label': 'todayPeak', 'usage-note': 'usageNote', 'host-label': 'host', 'directory-label': 'directory', 'scope-label': 'scope', 'language-label': 'language', 'language-auto': 'auto', 'estimate-note': 'estimateNote', 'last-note': 'lastNote', 'stale-note': 'stale', 'privacy-note': 'noCosts', 'connection-title': 'connection', 'session-name-heading': 'sessions', 'session-model-heading': 'model', 'session-output-heading': 'output', 'session-rate-heading': 'rate', 'timezone-label': 'timeZone' };
     for (const [id, key] of Object.entries(mapping)) text(id, labels[key]);
     for (const [id, key] of Object.entries({ 'insights-title': 'insights', 'latency-title': 'latency', 'latency-note': 'latencyNote', 'quota-title': 'quota', 'quota-note': 'quotaNote', 'model-speeds-title': 'modelSpeeds', 'model-speeds-note': 'modelSpeedNote' })) text(id, labels[key]);
     for (const [value, key] of [['30m', 'last30m'], ['today', 'today'], ['7d', 'last7d'], ['30d', 'last30d']]) text(`usage-${value}`, labels[key]);
@@ -264,6 +264,15 @@
     text('notice', notice); document.getElementById('notice').hidden = !notice; document.getElementById('notice').classList.toggle('error', context.error);
     for (const key of ['output', 'input', 'responses']) { text(`${key}-value`, number(data.usage[key], true)); document.getElementById(`${key}-value`).title = number(data.usage[key]); }
     text('average-value', `${data.usage.average.toFixed(1)} tok/s`); text('peak-value', `${data.usage.peak.toFixed(1)} tok/s`);
+    const todayPeakNode = document.getElementById('today-peak-value');
+    const todayPeakVal = typeof data.usage.todayPeak === 'number' ? data.usage.todayPeak : data.usage.peak;
+    todayPeakNode.textContent = `${todayPeakVal.toFixed(1)} tok/s`;
+    if (todayPeakVal > 0 && data.usage.todayPeakAt) {
+      const stamp = document.createElement('span');
+      stamp.className = 'peak-time';
+      stamp.textContent = new Date(data.usage.todayPeakAt).toLocaleTimeString(payload.locale, { hour: '2-digit', minute: '2-digit', hour12: false });
+      todayPeakNode.append(stamp);
+    }
     text('connection-host', context.host); text('host-value', context.host); text('directory-value', context.home); text('scope-value', context.scope === 'all' ? labels.all : labels.workspace);
     text('updated', `${labels.updated} ${new Date(data.now).toLocaleTimeString(payload.locale, { hour12: false })}`);
     // 上次调用独立展示并附时间，不参与当前读数或曲线；缺失耗时不得编造速度。

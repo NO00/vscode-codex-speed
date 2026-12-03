@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DashboardHistory } from '../src/dashboard/model';
 import { dashboardHtml } from '../src/dashboard/html';
 import { calculate } from '../src/engine';
+import { summarize } from '../src/history/ranges';
 import { MonitorOptions } from '../src/types';
 import { response, session, row } from './helpers';
 
@@ -96,5 +97,25 @@ test('工具阶段窗口排空后读数和末桶归零，历史实测段仍保�
 test('Webview 禁止默认资源、外部网络和未授权脚本，HTML 不嵌入会话数据', () => {
   const html = dashboardHtml({ css: 'https://local/style?a="bad', script: 'https://local/app.js', source: 'https://local', nonce: 'test-nonce' });
   assert.ok(html.includes("default-src 'none'")); assert.ok(html.includes("script-src 'nonce-test-nonce'"));
-  assert.ok(html.includes('&quot;bad')); assert.ok(!html.includes('unsafe-inline')); assert.ok(html.includes('id="sessions"') && html.includes('id="language"'));
+  assert.ok(html.includes('&quot;bad')); assert.ok(!html.includes('unsafe-inline')); assert.ok(html.includes('id="sessions"') && html.includes('id="language"') && html.includes('id="today-peak-value"'));
+});
+
+test('仪表盘同时返回近 5 分钟峰值与今日峰值，并在历史更高时保留历史时刻', () => {
+  const first = session('a');
+  const now = Date.parse('2026-10-26T10:00:00Z');
+  response(first, now - 10000, now - 7000, 150, 'recent'); // 50 tok/s 持续 3 秒
+  const snapshot = calculate([first], options, now);
+  const histPeakAt = Date.parse('2026-10-26T03:15:00Z');
+  const baseHistorical = summarize([], 'today', 'UTC', options, now);
+  const higherHistorical = { ...baseHistorical, todayPeak: 220, todayPeakAt: histPeakAt };
+  const withHigherHist = new DashboardHistory().data([first], options, snapshot, now, higherHistorical);
+  assert.equal(withHigherHist.usage.peak, 50);
+  assert.equal(withHigherHist.usage.todayPeak, 220);
+  assert.equal(withHigherHist.usage.todayPeakAt, histPeakAt);
+
+  const lowerHistorical = { ...baseHistorical, todayPeak: 20, todayPeakAt: histPeakAt };
+  const withHigherLive = new DashboardHistory().data([first], options, snapshot, now, lowerHistorical);
+  assert.equal(withHigherLive.usage.peak, 50);
+  assert.equal(withHigherLive.usage.todayPeak, 50);
+  assert.equal(withHigherLive.usage.todayPeakAt, now - 8000);
 });

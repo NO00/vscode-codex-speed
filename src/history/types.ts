@@ -74,6 +74,8 @@ export interface UsageSummary {
   range: UsageRange; from: number; until: number; timeZone: string;
   /** 去重计数和基于已知耗时的平均输出速度。 */
   input: number; output: number; responses: number; average: number;
+  /** 今日实测三秒滑动平均峰值及对应时间（按当前客户端时区与工作区范围计算）。 */
+  todayPeak?: number; todayPeakAt?: number;
   /** 对同一批去重响应按离线单价计算的 API 等值费用。 */
   cost: CostSummary;
   /** 只在宿主内部使用，不直接传入 Webview。 */

@@ -89,6 +89,7 @@
   "Responses": "响应数",
   "Average speed": "平均速度",
   "5-minute peak": "近 5 分钟峰值",
+  "Today peak": "今日峰值",
   "Available log records only. Input may include cached tokens. Average uses completed calls with known duration.": "仅统计可用日志记录；输入可能含缓存 token。平均速度按耗时已知的已完成调用计算。",
   "~ includes estimates. Completed logs reconstruct past speed uniformly over each call; this is not per-token telemetry. Duration includes time to first token; output includes reasoning.": "~ 表示包含估算。完成日志按调用区间均匀重建历史，并非逐 token 遥测；耗时含首 token 等待，输出含 reasoning。",
   "Host": "宿主",
