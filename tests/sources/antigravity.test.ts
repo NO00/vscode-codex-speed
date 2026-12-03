@@ -215,3 +215,61 @@ test('Antigravity 多轮对话：旧轮次 executor 终止记录不阻塞新轮�
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('Antigravity WAL 增量游标轮询：打开状态的 WAL 写入无需依赖 lstat 即可在 500ms 内检出新步骤', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { DatabaseSync } = require('node:sqlite') as { DatabaseSync: new (p: string) => { exec(s: string): void; prepare(s: string): { run(...a: unknown[]): void }; close(): void } };
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'antigravity-wal-'));
+  const storeDir = path.join(root, 'antigravity');
+  const convDir = path.join(storeDir, 'conversations');
+  const dbPath = path.join(convDir, '33333333-4444-5555-6666-777777777777.db');
+  const now = Date.parse('2026-12-03T10:40:00.000Z');
+  let writer: { exec(s: string): void; prepare(s: string): { run(...a: unknown[]): void }; close(): void } | undefined;
+  try {
+    await fs.mkdir(convDir, { recursive: true });
+    writer = new DatabaseSync(dbPath);
+    writer.exec(`
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE trajectory_metadata_blob(id TEXT, data BLOB);
+      CREATE TABLE gen_metadata(idx INTEGER, data BLOB, size INTEGER);
+      CREATE TABLE executor_metadata(idx INTEGER, data BLOB);
+      CREATE TABLE steps(idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB);
+    `);
+    writer.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('t1', pbTimestamp(2, now - 60000));
+    // 第一轮完成并终止于 idx=1（80 tok/s）
+    const usage1 = Buffer.concat([pbUintField(2, 1000), pbUintField(3, 240), pbUintField(5, 500), pbBytesField(11, 'wal-r1')]);
+    writer.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(1, 15, 3, Buffer.concat([pbTimestamp(1, now - 13000), pbTimestamp(7, now - 10000), pbBytesField(9, usage1)]));
+    writer.prepare('INSERT INTO executor_metadata VALUES (?, ?)').run(0, Buffer.concat([pbUintField(1, 4), pbUintField(3, 1)]));
+
+    const src = new AntigravitySource([storeDir], false);
+    const options: MonitorOptions = { home: root, scanDays: 3, pollIntervalMs: 500, scope: 'all', workspaces: [], showEstimates: true };
+
+    // 首次轮询：应为 idle
+    const r1 = await src.poll(options, true, now);
+    assert.equal(r1.sessions.length, 1);
+    assert.equal(r1.sessions[0]!.phase, 'idle');
+
+    // 保持 writer 句柄打开状态直接写入第二轮 USER_INPUT（模拟 Windows Antigravity 语言服务器原地写 WAL）
+    writer.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(2, 14, 3, pbTimestamp(1, now + 200));
+
+    // 500ms 后下一次非 force 轮询必须立刻检出 generating 并给出 ~80 tok/s 估算
+    const r2 = await src.poll(options, false, now + 600);
+    assert.equal(r2.sessions[0]!.phase, 'generating', '打开状态的 WAL 写入必须被增量游标立刻检出');
+    const snap = calculate(r2.sessions, options, now + 600);
+    assert.equal(snap.kind, 'estimated');
+    assert.ok(snap.rate > 10, `期望出现实时估算速度，实际 ${snap.rate}`);
+
+    // 写入 open 状态的 PLANNER_RESPONSE（status=8），随后更新为 DONE（status=3）
+    writer.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(3, 15, 8, pbTimestamp(1, now + 700));
+    const r3 = await src.poll(options, false, now + 1200);
+    assert.equal(r3.sessions[0]!.phase, 'generating');
+    const usage2 = Buffer.concat([pbUintField(2, 1000), pbUintField(3, 300), pbUintField(5, 500), pbBytesField(11, 'wal-r2')]);
+    writer.prepare('UPDATE steps SET status = 3, metadata = ? WHERE idx = 3').run(Buffer.concat([pbTimestamp(1, now + 700), pbTimestamp(7, now + 2700), pbBytesField(9, usage2)]));
+    const r4 = await src.poll(options, false, now + 2800);
+    assert.equal(r4.sessions[0]!.samples.length, 2, 'open 步骤更新为 DONE 后必须重新读取并产出响应');
+    src.dispose();
+  } finally {
+    try { writer?.close(); } catch { /* ignore */ }
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

@@ -544,88 +544,157 @@ function loadNodeSqlite(): DatabaseCtor | null {
   return cachedSqliteCtor;
 }
 
-/** 从单个 Antigravity SQLite 对话数据库只读解析会话与响应（含 #77 大行略读与 #78 Extra/xhigh 识别）。 */
-export function readAntigravityDb(dbPath: string, now: number): Session | undefined {
+/** 单个 Antigravity 数据库的增量游标状态，避免重读几十 MB 历史且免疫 Windows NTFS open-WAL lstat 缓存延迟。 */
+interface TrackedAntigravityDb {
+  file: string;
+  convId: string;
+  sig: string;
+  dbSize: number;
+  cwd: string;
+  createdMs?: number;
+  trajectoryFound: boolean;
+  stepCursor: number;
+  genCursor: number;
+  execCursor: number;
+  openSteps: Set<number>;
+  stepModels: Map<number, string>;
+  executors: DecodedExecutor[];
+  fallbackModel: string;
+  latestModel: string;
+  lastEvent: number;
+  latestStep?: { idx: number; stepType: number; status: number; step: DecodedStep };
+  samplesByKey: Map<string, { idx: number; sample: Sample }>;
+}
+
+function createTrackedDb(dbPath: string): TrackedAntigravityDb {
+  return {
+    file: dbPath,
+    convId: path.basename(dbPath).replace(/\.db$/i, ''),
+    sig: '',
+    dbSize: 0,
+    cwd: '',
+    trajectoryFound: false,
+    stepCursor: -1,
+    genCursor: -1,
+    execCursor: -1,
+    openSteps: new Set<number>(),
+    stepModels: new Map<number, string>(),
+    executors: [],
+    fallbackModel: '未知模型',
+    latestModel: '未知模型',
+    lastEvent: 0,
+    samplesByKey: new Map()
+  };
+}
+
+/** 增量读取单个 Antigravity SQLite 数据库（仅拉取新增游标行与仍处于 open 状态的步骤），读完立即关闭句柄。 */
+function pollAntigravityDbIncremental(state: TrackedAntigravityDb, now: number): Session | undefined {
   const DatabaseSync = loadNodeSqlite();
   if (!DatabaseSync) return undefined;
   let db: SqliteDatabase | undefined;
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true });
-    const convId = path.basename(dbPath).replace(/\.db$/i, '');
+    db = new DatabaseSync(state.file, { readOnly: true });
 
-    let cwd = '';
-    let createdMs: number | undefined;
-    try {
-      const metaRow = db.prepare('SELECT data FROM trajectory_metadata_blob LIMIT 1').get();
-      if (metaRow?.data instanceof Uint8Array) {
-        const meta = decodeTrajectoryMeta(metaRow.data);
-        cwd = meta.cwd;
-        createdMs = meta.createdMs;
-      }
-    } catch { /* table may not exist */ }
+    if (!state.trajectoryFound) {
+      try {
+        const metaRow = db.prepare('SELECT data FROM trajectory_metadata_blob LIMIT 1').get();
+        if (metaRow?.data instanceof Uint8Array) {
+          const meta = decodeTrajectoryMeta(metaRow.data);
+          state.cwd = meta.cwd;
+          state.createdMs = meta.createdMs;
+          if (meta.createdMs !== undefined) state.lastEvent = Math.max(state.lastEvent, meta.createdMs);
+          state.trajectoryFound = true;
+        }
+      } catch { /* table may not exist */ }
+    }
 
-    const stepModels = new Map<number, string>();
+    let modelsUpdated = false;
     try {
-      const genRows = db.prepare('SELECT idx, length(data) AS len, size, CASE WHEN COALESCE(size, length(data)) <= ? THEN data ELSE NULL END AS data FROM gen_metadata ORDER BY idx ASC').all(MAX_FULL_GEN_BYTES);
-      const sliceStmt = db.prepare('SELECT substr(data, ?, ?) AS chunk FROM gen_metadata WHERE idx = ?');
-      for (const row of genRows) {
-        const idx = Number(row.idx);
-        const len = Number(row.len ?? 0);
-        if (!Number.isFinite(idx) || len <= 0) continue;
-        try {
-          let gen: DecodedGeneration;
-          if (row.data instanceof Uint8Array) {
-            gen = decodeAntigravityGeneration(idx, row.data);
-          } else {
-            // #77：超过 1 MiB 的大行按偏移增量略读，不将完整 prompt 载入内存。
-            gen = skimAntigravityGeneration(idx, len, (offset, count) => {
-              const res = sliceStmt.get(offset + 1, count, idx);
-              return res?.chunk instanceof Uint8Array ? res.chunk : new Uint8Array(0);
-            });
-          }
-          if (gen.model) {
-            for (const stepIdx of gen.stepIndices) stepModels.set(stepIdx, gen.model);
-          }
-        } catch { /* ignore corrupted gen_metadata row */ }
-      }
-    } catch { /* table may not exist */ }
-
-    const executors: DecodedExecutor[] = [];
-    let fallbackModel = '未知模型';
-    try {
-      const execRows = db.prepare('SELECT idx, data FROM executor_metadata ORDER BY idx ASC').all();
-      for (const row of execRows) {
-        if (row.data instanceof Uint8Array) {
-          const ex = decodeExecutor(Number(row.idx), row.data);
-          executors.push(ex);
-          if (ex.model) fallbackModel = ex.model;
+      const genRows = db.prepare(
+        'SELECT idx, length(data) AS len, size, CASE WHEN COALESCE(size, length(data)) <= ? THEN data ELSE NULL END AS data FROM gen_metadata WHERE idx > ? ORDER BY idx ASC'
+      ).all(MAX_FULL_GEN_BYTES, state.genCursor);
+      if (genRows.length) {
+        const sliceStmt = db.prepare('SELECT substr(data, ?, ?) AS chunk FROM gen_metadata WHERE idx = ?');
+        for (const row of genRows) {
+          const idx = Number(row.idx);
+          if (!Number.isFinite(idx)) continue;
+          state.genCursor = Math.max(state.genCursor, idx);
+          const len = Number(row.len ?? 0);
+          if (len <= 0) continue;
+          try {
+            let gen: DecodedGeneration;
+            if (row.data instanceof Uint8Array) {
+              gen = decodeAntigravityGeneration(idx, row.data);
+            } else {
+              // #77：超过 1 MiB 的大行按偏移增量略读，不将完整 prompt 载入内存。
+              gen = skimAntigravityGeneration(idx, len, (offset, count) => {
+                const res = sliceStmt.get(offset + 1, count, idx);
+                return res?.chunk instanceof Uint8Array ? res.chunk : new Uint8Array(0);
+              });
+            }
+            if (gen.model) {
+              for (const stepIdx of gen.stepIndices) state.stepModels.set(stepIdx, gen.model);
+              modelsUpdated = true;
+            }
+          } catch { /* ignore corrupted gen_metadata row */ }
         }
       }
     } catch { /* table may not exist */ }
 
-    const samples: Sample[] = [];
-    let latestModel = fallbackModel;
-    let lastEvent = createdMs ?? 0;
-    let latestStep: { idx: number; stepType: number; status: number; step: DecodedStep } | undefined;
+    try {
+      const execRows = db.prepare('SELECT idx, data FROM executor_metadata WHERE idx > ? ORDER BY idx ASC').all(state.execCursor);
+      for (const row of execRows) {
+        const idx = Number(row.idx);
+        if (!Number.isFinite(idx)) continue;
+        state.execCursor = Math.max(state.execCursor, idx);
+        if (row.data instanceof Uint8Array) {
+          const ex = decodeExecutor(idx, row.data);
+          state.executors.push(ex);
+          if (ex.model) { state.fallbackModel = ex.model; modelsUpdated = true; }
+        }
+      }
+    } catch { /* table may not exist */ }
 
-    const stepRows = db.prepare('SELECT idx, step_type, status, metadata FROM steps ORDER BY idx ASC').all();
+    // 增量读取新增步骤，并重新读取之前仍处于 open 状态的步骤（最多 64 个）。
+    const stepRows = db.prepare('SELECT idx, step_type, status, metadata FROM steps WHERE idx > ? ORDER BY idx ASC').all(state.stepCursor);
+    if (state.openSteps.size) {
+      const openList = [...state.openSteps].slice(-64);
+      const getStep = db.prepare('SELECT idx, step_type, status, metadata FROM steps WHERE idx = ?');
+      for (const openIdx of openList) {
+        const row = getStep.get(openIdx);
+        if (row) stepRows.push(row);
+      }
+    }
+    stepRows.sort((a, b) => Number(a.idx) - Number(b.idx));
+
     for (const row of stepRows) {
       const idx = Number(row.idx);
       const stepType = Number(row.step_type);
       const status = Number(row.status);
+      if (!Number.isFinite(idx)) continue;
+      state.stepCursor = Math.max(state.stepCursor, idx);
+      if (OPEN_STATUSES.has(status)) {
+        state.openSteps.add(idx);
+        if (state.openSteps.size > 64) {
+          const oldest = state.openSteps.values().next().value;
+          if (oldest !== undefined) state.openSteps.delete(oldest);
+        }
+      } else {
+        state.openSteps.delete(idx);
+      }
       if (!(row.metadata instanceof Uint8Array)) continue;
       let step: DecodedStep;
       try { step = decodeAntigravityStep(row.metadata); } catch { continue; }
       const times = [step.createdMs, step.viewableMs, step.finishedGeneratingMs, step.completedMs, step.lastChunkMs, step.startedMs].filter((t): t is number => t !== undefined);
       const stepLatest = times.length ? Math.max(...times) : undefined;
-      if (createdMs !== undefined && step.createdMs !== undefined && step.createdMs < createdMs - COPIED_HISTORY_MS) continue;
-      if (stepLatest !== undefined) lastEvent = Math.max(lastEvent, stepLatest);
-      if (!latestStep || idx >= latestStep.idx) latestStep = { idx, stepType, status, step };
+      if (state.createdMs !== undefined && step.createdMs !== undefined && step.createdMs < state.createdMs - COPIED_HISTORY_MS) continue;
+      if (stepLatest !== undefined) state.lastEvent = Math.max(state.lastEvent, stepLatest);
+      if (!state.latestStep || idx >= state.latestStep.idx) state.latestStep = { idx, stepType, status, step };
 
       if (stepType !== STEP_PLANNER_RESPONSE || OPEN_STATUSES.has(status)) continue;
 
-      const model = stepModels.get(idx) ?? executorCovering(executors, idx)?.model ?? fallbackModel;
-      if (model !== '未知模型') latestModel = model;
+      const model = state.stepModels.get(idx) ?? executorCovering(state.executors, idx)?.model ?? state.fallbackModel;
+      if (model !== '未知模型') state.latestModel = model;
 
       const u = step.usage;
       if (!u) continue;
@@ -635,69 +704,101 @@ export function readAntigravityDb(dbPath: string, now: number): Session | undefi
 
       const primaryEnd = step.finishedGeneratingMs ?? step.lastChunkMs ?? step.completedMs;
       const end = primaryEnd ?? stepLatest;
-      if (end === undefined || end < now - 1800000 || end > now) continue;
+      if (end === undefined) continue;
       const failed = FAILED_STATUSES.has(status);
       const start = !failed && primaryEnd !== undefined ? (step.createdMs ?? step.startedMs) : undefined;
-      samples.push({
-        key: `antigravity:${u.key ?? `${convId}:${idx}`}`,
-        start,
-        firstContent: start !== undefined ? step.viewableMs : undefined,
-        end,
-        output: totalOutput,
-        input: totalInput,
-        inputKnown: true,
-        cachedInput: u.cacheRead,
-        cacheWriteInput: 0,
-        model
+      const key = `antigravity:${u.key ?? `${state.convId}:${idx}`}`;
+      state.samplesByKey.set(key, {
+        idx,
+        sample: {
+          key,
+          start,
+          firstContent: start !== undefined ? step.viewableMs : undefined,
+          end,
+          output: totalOutput,
+          input: totalInput,
+          inputKnown: true,
+          cachedInput: u.cacheRead,
+          cacheWriteInput: 0,
+          model
+        }
       });
     }
 
-    // 严格对齐上游 antigravity.cpp Parser::updatePhase：只有覆盖到最新步骤的终止记录才算会话结束。
-    let phase: Phase = 'idle';
-    let pendingStart: number | undefined;
-    let firstContent: number | undefined;
-    const ended = !!latestStep && executors.some(ex => ex.terminationReason !== 0 && ex.lastStepIdx >= latestStep.idx);
-    if (latestStep && !ended) {
-      const { stepType, status, step } = latestStep;
-      const open = OPEN_STATUSES.has(status);
-      if (stepType === STEP_PLANNER_RESPONSE) {
-        if (open) {
-          phase = 'generating';
-          pendingStart = step.createdMs ?? step.startedMs;
-          firstContent = step.viewableMs;
-        }
-      } else if (stepType === STEP_USER_INPUT) {
-        if (!FAILED_STATUSES.has(status)) {
-          phase = 'generating';
-          pendingStart = step.createdMs ?? step.startedMs;
-        }
-      } else {
-        if (open) {
-          phase = 'tools';
-        } else if (status === STATUS_DONE) {
-          phase = 'generating';
-          pendingStart = step.completedMs ?? step.createdMs ?? step.startedMs;
+    if (modelsUpdated) {
+      for (const entry of state.samplesByKey.values()) {
+        const resolved = state.stepModels.get(entry.idx) ?? executorCovering(state.executors, entry.idx)?.model ?? state.fallbackModel;
+        if (resolved !== '未知模型') {
+          entry.sample.model = resolved;
+          state.latestModel = resolved;
         }
       }
     }
 
-    return {
-      source: 'antigravity',
-      file: dbPath,
-      id: `antigravity:${convId}`,
-      cwd,
-      model: latestModel,
-      phase,
-      pendingStart,
-      firstContent,
-      lastEvent,
-      samples
-    };
+    return buildAntigravitySession(state, now);
   } catch {
     return undefined;
   } finally {
     try { db?.close(); } catch { /* ignore */ }
   }
+}
+
+function buildAntigravitySession(state: TrackedAntigravityDb, now: number): Session {
+  // 严格对齐上游 antigravity.cpp Parser::updatePhase：只有覆盖到最新步骤的终止记录才算会话结束。
+  let phase: Phase = 'idle';
+  let pendingStart: number | undefined;
+  let firstContent: number | undefined;
+  const ended = !!state.latestStep && state.executors.some(ex => ex.terminationReason !== 0 && ex.lastStepIdx >= state.latestStep!.idx);
+  if (state.latestStep && !ended) {
+    const { stepType, status, step } = state.latestStep;
+    const open = OPEN_STATUSES.has(status);
+    if (stepType === STEP_PLANNER_RESPONSE) {
+      if (open) {
+        phase = 'generating';
+        pendingStart = step.createdMs ?? step.startedMs;
+        firstContent = step.viewableMs;
+      }
+    } else if (stepType === STEP_USER_INPUT) {
+      if (!FAILED_STATUSES.has(status)) {
+        phase = 'generating';
+        pendingStart = step.createdMs ?? step.startedMs;
+      }
+    } else {
+      if (open) {
+        phase = 'tools';
+      } else if (status === STATUS_DONE) {
+        phase = 'generating';
+        pendingStart = step.completedMs ?? step.createdMs ?? step.startedMs;
+      }
+    }
+  }
+
+  const samples: Sample[] = [];
+  for (const [key, entry] of state.samplesByKey) {
+    if (entry.sample.end < now - 1800000) {
+      state.samplesByKey.delete(key);
+    } else if (entry.sample.end <= now) {
+      samples.push(entry.sample);
+    }
+  }
+
+  return {
+    source: 'antigravity',
+    file: state.file,
+    id: `antigravity:${state.convId}`,
+    cwd: state.cwd,
+    model: state.latestModel,
+    phase,
+    pendingStart,
+    firstContent,
+    lastEvent: state.lastEvent,
+    samples
+  };
+}
+
+/** 从单个 Antigravity SQLite 对话数据库只读解析会话与响应（含 #77 大行略读与 #78 Extra/xhigh 识别）。 */
+export function readAntigravityDb(dbPath: string, now: number): Session | undefined {
+  return pollAntigravityDbIncremental(createTrackedDb(dbPath), now);
 }
 
 function runCommandAsync(bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string | undefined> {
@@ -712,7 +813,7 @@ function runCommandAsync(bin: string, args: string[], env: NodeJS.ProcessEnv, ti
 /** 只读 Antigravity 来源：读取 SQLite 对话数据库（含 #77/#78）并支持 agy 用量报告额度兜底。 */
 export class AntigravitySource implements SourceProvider {
   readonly kind = 'antigravity' as const;
-  private dbCache = new Map<string, { sig: string; session: Session }>();
+  private tracked = new Map<string, TrackedAntigravityDb>();
   private lastScanAt = 0;
   private cachedSessions: Session[] = [];
   private cachedQuota: QuotaSnapshot | undefined;
@@ -741,12 +842,12 @@ export class AntigravitySource implements SourceProvider {
 
   dispose(): void {
     this.disposed = true;
-    this.dbCache.clear();
+    this.tracked.clear();
   }
 
   private async scanStores(options: MonitorOptions, now: number): Promise<void> {
     const cutoff = now - options.scanDays * 86400000;
-    const candidates: { file: string; mtime: number; sig: string }[] = [];
+    const candidates: { file: string; mtime: number; sig: string; dbSize: number; hasWal: boolean }[] = [];
 
     for (const store of this.stores) {
       // 绝不读取 *-backup 备份目录。
@@ -765,32 +866,52 @@ export class AntigravitySource implements SourceProvider {
           const st = await fs.lstat(full);
           const walSt = await fs.lstat(`${full}-wal`).catch(() => undefined);
           const shmSt = await fs.lstat(`${full}-shm`).catch(() => undefined);
+          const hasWal = walSt !== undefined;
           const mtime = Math.max(st.mtimeMs, walSt?.mtimeMs ?? 0, shmSt?.mtimeMs ?? 0);
-          if (mtime < cutoff && !this.dbCache.has(full)) continue;
+          if (!hasWal && mtime < cutoff && !this.tracked.has(full)) continue;
           const sig = `${st.size}:${st.mtimeMs}:${walSt?.size ?? 0}:${walSt?.mtimeMs ?? 0}:${shmSt?.mtimeMs ?? 0}`;
-          candidates.push({ file: full, mtime, sig });
+          candidates.push({ file: full, mtime, sig, dbSize: st.size, hasWal });
         } catch { /* ignore */ }
       }
     }
 
-    candidates.sort((a, b) => b.mtime - a.mtime);
+    // 优先保留存在 -wal 的活跃对话库，其余按 mtime 降序截断。
+    candidates.sort((a, b) => Number(b.hasWal) - Number(a.hasWal) || b.mtime - a.mtime);
     const active = candidates.slice(0, MAX_TRACKED_DBS);
     const keep = new Set(active.map(c => c.file));
-    for (const key of this.dbCache.keys()) if (!keep.has(key)) this.dbCache.delete(key);
+    for (const key of this.tracked.keys()) if (!keep.has(key)) this.tracked.delete(key);
 
     const sessions: Session[] = [];
     for (const item of active) {
       if (this.disposed) break;
-      const cached = this.dbCache.get(item.file);
-      if (cached && cached.sig === item.sig) {
-        sessions.push(cached.session);
+      let state = this.tracked.get(item.file);
+      if (state && item.dbSize < state.dbSize) {
+        // 数据库被截断或替换时重建游标。
+        state = undefined;
+      }
+      if (!state) {
+        state = createTrackedDb(item.file);
+        state.sig = item.sig;
+        state.dbSize = item.dbSize;
+        const session = pollAntigravityDbIncremental(state, now);
+        if (session) {
+          this.tracked.set(item.file, state);
+          sessions.push(session);
+        }
         continue;
       }
-      const parsed = readAntigravityDb(item.file, now);
-      if (parsed) {
-        this.dbCache.set(item.file, { sig: item.sig, session: parsed });
-        sessions.push(parsed);
+      // Windows NTFS 对保持打开状态的 -wal 文件不会实时更新 lstat 元数据：
+      // 只要存在 -wal 或近 10 分钟有活动，一律执行毫秒级增量 SQLite 游标轮询。
+      const recentlyActive = state.lastEvent >= now - 600_000 || state.openSteps.size > 0;
+      if (!item.hasWal && !recentlyActive && state.sig === item.sig) {
+        sessions.push(buildAntigravitySession(state, now));
+        continue;
       }
+      state.sig = item.sig;
+      state.dbSize = item.dbSize;
+      const session = pollAntigravityDbIncremental(state, now);
+      if (session) sessions.push(session);
+      else sessions.push(buildAntigravitySession(state, now));
     }
     this.cachedSessions = sessions;
   }
