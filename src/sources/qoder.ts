@@ -135,6 +135,7 @@ export class QoderCliParser implements LineSessionParser {
         tracked.sample.output = Math.max(tracked.sample.output, output);
         if (modelName) tracked.sample.model = modelName;
         tracked.final = tracked.final || hasStop;
+        tracked.sample.final = tracked.final;
       } else {
         // #73：若同 key 先前有无 usage 行，优先恢复当时保存的起点。
         const resolvedStart = hadSilent ? this.silentStart.get(key) : this.pendingStart;
@@ -148,7 +149,8 @@ export class QoderCliParser implements LineSessionParser {
           inputKnown: true,
           cachedInput: cacheRead,
           cacheWriteInput: cacheWrite,
-          model: modelName ?? this.model
+          model: modelName ?? this.model,
+          final: hasStop
         };
         this.pendingStart = undefined;
         tracked = { sample, final: hasStop };
@@ -159,7 +161,7 @@ export class QoderCliParser implements LineSessionParser {
       this.trimSamples(ts);
     } else {
       // 无 usage 行仍消费本次请求起点，并按 #73 存入 silentStart 供同 key 后续带 usage 行复用。
-      if (tracked && hasStop && !tracked.final) tracked.final = true;
+      if (tracked && hasStop && !tracked.final) { tracked.final = true; tracked.sample.final = true; }
       this.pendingStart = undefined;
       if (modelName) this.model = modelName;
       if (!tracked && !hadSilent) {

@@ -55,6 +55,34 @@ test('Claude Code 修复 #79：已完成请求收到更早的重放快照时不�
   assert.equal(parser.samples[0]!.output, 150, '保留最大输出计数');
 });
 
+test('Claude Code 未完成流式响应（final=false）走估算通道，且不同来源第三级回退不混池', () => {
+  const parser = new ClaudeParser('/virtual/claude-stream.jsonl');
+  const t0 = Date.parse('2026-11-28T10:00:00.000Z');
+  // 完成一条 100 tok/s 参考响应
+  parser.consume(JSON.stringify({ timestamp: new Date(t0).toISOString(), type: 'api-request', sessionId: 'cs1' }));
+  parser.consume(JSON.stringify({
+    timestamp: new Date(t0 + 2000).toISOString(), type: 'assistant', sessionId: 'cs1',
+    message: { id: 'done-1', model: 'claude-sonnet-5-5', stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 200 } }
+  }));
+  // 新请求流式中间行（stop_reason: null，仅落盘 4 个 token）
+  parser.consume(JSON.stringify({ timestamp: new Date(t0 + 5000).toISOString(), type: 'api-request', sessionId: 'cs1' }));
+  parser.consume(JSON.stringify({
+    timestamp: new Date(t0 + 8000).toISOString(), type: 'assistant', sessionId: 'cs1',
+    message: { id: 'stream-2', model: 'claude-sonnet-5-5', stop_reason: null, usage: { input_tokens: 100, output_tokens: 4 } }
+  }));
+  const snap = calculate([parser], { scope: 'all', workspaces: [], showEstimates: true }, t0 + 8000);
+  assert.equal(snap.kind, 'estimated', '未完成流式行不得当作实测响应拉低速度');
+  assert.ok(Math.abs(snap.rate - 100) < 0.1, `应按参考速率估算 ~100 tok/s，实际 ${snap.rate}`);
+
+  // 另一个无历史记录的新来源会话不应借用 Claude 的第三级来源参考
+  const freshCodex = {
+    source: 'codex' as const, file: '/v/c', id: 'codex-1', cwd: '/p', model: 'brand-new-model',
+    phase: 'generating' as const, pendingStart: t0 + 5000, lastEvent: t0 + 7000, samples: []
+  };
+  const cross = calculate([parser, freshCodex], { scope: 'all', workspaces: [], showEstimates: true }, t0 + 8000);
+  assert.ok(Math.abs(cross.rate - 100) < 0.1, '不同来源之间不得在第三级回退混池借速');
+});
+
 test('Claude Code 本地用量缓存解析单模型周额度（如 Fable 7d）并拒绝跨账号缓存', async () => {
   const validJson = JSON.stringify({
     oauthAccount: { accountUuid: 'acct-1' },

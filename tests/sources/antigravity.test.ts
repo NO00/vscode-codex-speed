@@ -14,6 +14,7 @@ import {
   skimAntigravityGeneration
 } from '../../src/sources/antigravity';
 import { MonitorOptions } from '../../src/types';
+import { calculate } from '../../src/engine';
 
 /** 构造标准 Protobuf varint / length-delimited 字段用于纯本地虚拟测试。 */
 function pbVarint(num: bigint | number): Buffer {
@@ -157,6 +158,59 @@ test('Antigravity 修复 #77：超过 1 MiB 的 gen_metadata 大行通过增量�
     const res = await src.poll(options, true, now);
     assert.equal(res.sessions.length, 1, 'backup 目录不得被重复读取');
     src.dispose();
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity 多轮对话：旧轮次 executor 终止记录不阻塞新轮次 USER_INPUT / 工具完成后的在途估算', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { DatabaseSync } = require('node:sqlite') as { DatabaseSync: new (p: string) => { exec(s: string): void; prepare(s: string): { run(...a: unknown[]): void }; close(): void } };
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'antigravity-phase-'));
+  const now = Date.parse('2026-12-03T10:25:30.000Z');
+  const dbPath = path.join(root, '22222222-3333-4444-5555-666666666666.db');
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE trajectory_metadata_blob(id TEXT, data BLOB);
+      CREATE TABLE gen_metadata(idx INTEGER, data BLOB, size INTEGER);
+      CREATE TABLE executor_metadata(idx INTEGER, data BLOB);
+      CREATE TABLE steps(idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB);
+    `);
+    db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('t1', pbTimestamp(2, now - 120000));
+    // 第一轮完成：idx=1 PLANNER_RESPONSE (240 output / 3s = 80 tok/s)，executor 终止于 lastStepIdx=1
+    const exec1 = Buffer.concat([pbUintField(1, 4), pbUintField(3, 1)]);
+    db.prepare('INSERT INTO executor_metadata VALUES (?, ?)').run(0, exec1);
+    const usage1 = Buffer.concat([pbUintField(2, 1000), pbUintField(3, 240), pbUintField(5, 500), pbBytesField(11, 'r1')]);
+    const step1 = Buffer.concat([pbTimestamp(1, now - 23000), pbTimestamp(7, now - 20000), pbBytesField(9, usage1)]);
+    db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(1, 15, 3, step1);
+
+    // 第二轮开始：idx=2 USER_INPUT（尚未生成新 PLANNER_RESPONSE）
+    db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(2, 14, 3, pbTimestamp(1, now - 4000));
+    db.close();
+
+    const s1 = readAntigravityDb(dbPath, now)!;
+    assert.equal(s1.phase, 'generating', '旧轮次 lastStepIdx=1 不得把 idx=2 的新轮次压成 idle');
+    assert.equal(s1.pendingStart, now - 4000);
+    const snap1 = calculate([s1], { scope: 'all', workspaces: [], showEstimates: true }, now);
+    assert.equal(snap1.kind, 'estimated');
+    assert.ok(Math.abs(snap1.rate - 80) < 0.1, `期望估算 ~80 tok/s，实际 ${snap1.rate}`);
+
+    // 第二轮执行完工具步骤：idx=3 VIEW_FILE (step_type=8, status=3 DONE)，等待模型继续生成
+    const db2 = new DatabaseSync(dbPath);
+    const toolDone = Buffer.concat([pbTimestamp(1, now - 3500), pbTimestamp(8, now - 2000)]);
+    db2.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(3, 8, 3, toolDone);
+    db2.close();
+    const s2 = readAntigravityDb(dbPath, now)!;
+    assert.equal(s2.phase, 'generating');
+    assert.equal(s2.pendingStart, now - 2000);
+
+    // 当第二轮 executor 终止并覆盖 idx=3 时，会话恢复 idle
+    const db3 = new DatabaseSync(dbPath);
+    db3.prepare('INSERT INTO executor_metadata VALUES (?, ?)').run(1, Buffer.concat([pbUintField(1, 4), pbUintField(3, 3)]));
+    db3.close();
+    const s3 = readAntigravityDb(dbPath, now)!;
+    assert.equal(s3.phase, 'idle');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

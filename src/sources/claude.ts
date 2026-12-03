@@ -154,6 +154,7 @@ export class ClaudeParser implements LineSessionParser {
       tracked.sample.output = Math.max(tracked.sample.output, output);
       if (modelName) tracked.sample.model = effectiveModel;
       tracked.final = tracked.final || hasStop;
+      tracked.sample.final = tracked.final;
     } else {
       const sample: Sample = {
         key,
@@ -165,7 +166,8 @@ export class ClaudeParser implements LineSessionParser {
         inputKnown: !!usageObj,
         cachedInput: usageObj ? cacheRead : undefined,
         cacheWriteInput: usageObj ? cacheWrite : undefined,
-        model: effectiveModel
+        model: effectiveModel,
+        final: hasStop
       };
       this.pendingStart = undefined;
       this.preciseStart = false;

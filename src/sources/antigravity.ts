@@ -7,6 +7,7 @@ import type { QuotaSnapshot, QuotaWindow } from '../metrics/types';
 import { asObject, parseTimeMs, SourcePollResult, SourceProvider } from './types';
 
 const UUID_DB_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.db$/i;
+const STEP_USER_INPUT = 14;
 const STEP_PLANNER_RESPONSE = 15;
 const STATUS_DONE = 3;
 const OPEN_STATUSES = new Set([1, 2, 8, 9, 11]);
@@ -344,15 +345,36 @@ export function skimAntigravityGeneration(
   };
 }
 
-function decodeExecutorModel(blob: Uint8Array): { model?: string; terminated: boolean } {
+interface DecodedExecutor {
+  idx: number;
+  model?: string;
+  terminationReason: number;
+  lastStepIdx: number;
+}
+
+function decodeExecutor(idx: number, blob: Uint8Array): DecodedExecutor {
   try {
     const m = new ProtoView(blob);
     const model = m.message(10)?.message(1)?.str(28) || undefined;
-    const term = m.uint(1);
-    return { model: normalizeAntigravityModel(model, undefined), terminated: term > 0 };
+    return {
+      idx,
+      model: normalizeAntigravityModel(model, undefined),
+      terminationReason: m.uint(1),
+      lastStepIdx: m.uint(3)
+    };
   } catch {
-    return { terminated: false };
+    return { idx, terminationReason: 0, lastStepIdx: 0 };
   }
+}
+
+function executorCovering(executors: DecodedExecutor[], stepIdx: number): DecodedExecutor | undefined {
+  let best: DecodedExecutor | undefined;
+  for (const ex of executors) {
+    if (ex.lastStepIdx >= stepIdx && (!best || ex.lastStepIdx < best.lastStepIdx || (ex.lastStepIdx === best.lastStepIdx && ex.idx < best.idx))) {
+      best = ex;
+    }
+  }
+  return best;
 }
 
 function decodeTrajectoryMeta(blob: Uint8Array): { cwd: string; createdMs?: number } {
@@ -568,15 +590,15 @@ export function readAntigravityDb(dbPath: string, now: number): Session | undefi
       }
     } catch { /* table may not exist */ }
 
+    const executors: DecodedExecutor[] = [];
     let fallbackModel = '未知模型';
-    let executorTerminated = false;
     try {
       const execRows = db.prepare('SELECT idx, data FROM executor_metadata ORDER BY idx ASC').all();
       for (const row of execRows) {
         if (row.data instanceof Uint8Array) {
-          const ex = decodeExecutorModel(row.data);
+          const ex = decodeExecutor(Number(row.idx), row.data);
+          executors.push(ex);
           if (ex.model) fallbackModel = ex.model;
-          if (ex.terminated) executorTerminated = true;
         }
       }
     } catch { /* table may not exist */ }
@@ -584,9 +606,7 @@ export function readAntigravityDb(dbPath: string, now: number): Session | undefi
     const samples: Sample[] = [];
     let latestModel = fallbackModel;
     let lastEvent = createdMs ?? 0;
-    let phase: Phase = 'idle';
-    let pendingStart: number | undefined;
-    let firstContent: number | undefined;
+    let latestStep: { idx: number; stepType: number; status: number; step: DecodedStep } | undefined;
 
     const stepRows = db.prepare('SELECT idx, step_type, status, metadata FROM steps ORDER BY idx ASC').all();
     for (const row of stepRows) {
@@ -598,63 +618,67 @@ export function readAntigravityDb(dbPath: string, now: number): Session | undefi
       try { step = decodeAntigravityStep(row.metadata); } catch { continue; }
       const times = [step.createdMs, step.viewableMs, step.finishedGeneratingMs, step.completedMs, step.lastChunkMs, step.startedMs].filter((t): t is number => t !== undefined);
       const stepLatest = times.length ? Math.max(...times) : undefined;
-      if (stepLatest !== undefined) {
-        if (createdMs !== undefined && stepLatest < createdMs - COPIED_HISTORY_MS) continue;
-        lastEvent = Math.max(lastEvent, stepLatest);
-      }
+      if (createdMs !== undefined && step.createdMs !== undefined && step.createdMs < createdMs - COPIED_HISTORY_MS) continue;
+      if (stepLatest !== undefined) lastEvent = Math.max(lastEvent, stepLatest);
+      if (!latestStep || idx >= latestStep.idx) latestStep = { idx, stepType, status, step };
 
-      if (stepType !== STEP_PLANNER_RESPONSE) {
-        if (OPEN_STATUSES.has(status)) {
-          phase = 'tools';
-          pendingStart = undefined;
-          firstContent = undefined;
-        }
-        continue;
-      }
+      if (stepType !== STEP_PLANNER_RESPONSE || OPEN_STATUSES.has(status)) continue;
 
-      const model = stepModels.get(idx) ?? fallbackModel;
+      const model = stepModels.get(idx) ?? executorCovering(executors, idx)?.model ?? fallbackModel;
       if (model !== '未知模型') latestModel = model;
 
-      if (OPEN_STATUSES.has(status)) {
-        phase = 'generating';
-        pendingStart = step.createdMs ?? step.startedMs;
-        firstContent = step.viewableMs;
-        continue;
-      }
-
-      const isDone = status === STATUS_DONE;
-      const isFailed = FAILED_STATUSES.has(status);
-      if (!isDone && !isFailed) continue;
-
       const u = step.usage;
-      if (u) {
-        const end = step.finishedGeneratingMs ?? step.completedMs ?? step.lastChunkMs ?? step.createdMs;
-        if (end !== undefined && end >= now - 1800000 && end <= now) {
-          const totalOutput = u.output > 0 ? u.output : u.thinking + u.response;
-          const totalInput = u.input + u.cacheRead;
-          samples.push({
-            key: `antigravity:${u.key ?? `${convId}:${idx}`}`,
-            start: isDone ? (step.createdMs ?? step.startedMs) : undefined,
-            firstContent: isDone ? step.viewableMs : undefined,
-            end,
-            output: totalOutput,
-            input: totalInput,
-            inputKnown: true,
-            cachedInput: u.cacheRead,
-            cacheWriteInput: 0,
-            model
-          });
-        }
-      }
-      phase = 'idle';
-      pendingStart = undefined;
-      firstContent = undefined;
+      if (!u) continue;
+      const totalOutput = u.output > 0 ? u.output : u.thinking + u.response;
+      const totalInput = u.input + u.cacheRead;
+      if (totalInput === 0 && totalOutput === 0) continue;
+
+      const primaryEnd = step.finishedGeneratingMs ?? step.lastChunkMs ?? step.completedMs;
+      const end = primaryEnd ?? stepLatest;
+      if (end === undefined || end < now - 1800000 || end > now) continue;
+      const failed = FAILED_STATUSES.has(status);
+      const start = !failed && primaryEnd !== undefined ? (step.createdMs ?? step.startedMs) : undefined;
+      samples.push({
+        key: `antigravity:${u.key ?? `${convId}:${idx}`}`,
+        start,
+        firstContent: start !== undefined ? step.viewableMs : undefined,
+        end,
+        output: totalOutput,
+        input: totalInput,
+        inputKnown: true,
+        cachedInput: u.cacheRead,
+        cacheWriteInput: 0,
+        model
+      });
     }
 
-    if (executorTerminated) {
-      phase = 'idle';
-      pendingStart = undefined;
-      firstContent = undefined;
+    // 严格对齐上游 antigravity.cpp Parser::updatePhase：只有覆盖到最新步骤的终止记录才算会话结束。
+    let phase: Phase = 'idle';
+    let pendingStart: number | undefined;
+    let firstContent: number | undefined;
+    const ended = !!latestStep && executors.some(ex => ex.terminationReason !== 0 && ex.lastStepIdx >= latestStep.idx);
+    if (latestStep && !ended) {
+      const { stepType, status, step } = latestStep;
+      const open = OPEN_STATUSES.has(status);
+      if (stepType === STEP_PLANNER_RESPONSE) {
+        if (open) {
+          phase = 'generating';
+          pendingStart = step.createdMs ?? step.startedMs;
+          firstContent = step.viewableMs;
+        }
+      } else if (stepType === STEP_USER_INPUT) {
+        if (!FAILED_STATUSES.has(status)) {
+          phase = 'generating';
+          pendingStart = step.createdMs ?? step.startedMs;
+        }
+      } else {
+        if (open) {
+          phase = 'tools';
+        } else if (status === STATUS_DONE) {
+          phase = 'generating';
+          pendingStart = step.completedMs ?? step.createdMs ?? step.startedMs;
+        }
+      }
     }
 
     return {
@@ -704,7 +728,7 @@ export class AntigravitySource implements SourceProvider {
 
   async poll(options: MonitorOptions, force: boolean, now: number): Promise<SourcePollResult> {
     if (this.disposed) return { sessions: [], readErrors: 0, limited: false };
-    if (force || now - this.lastScanAt >= 2000) {
+    if (force || now - this.lastScanAt >= 500) {
       this.lastScanAt = now;
       await this.scanStores(options, now);
     }
@@ -740,9 +764,10 @@ export class AntigravitySource implements SourceProvider {
         try {
           const st = await fs.lstat(full);
           const walSt = await fs.lstat(`${full}-wal`).catch(() => undefined);
-          const mtime = Math.max(st.mtimeMs, walSt?.mtimeMs ?? 0);
+          const shmSt = await fs.lstat(`${full}-shm`).catch(() => undefined);
+          const mtime = Math.max(st.mtimeMs, walSt?.mtimeMs ?? 0, shmSt?.mtimeMs ?? 0);
           if (mtime < cutoff && !this.dbCache.has(full)) continue;
-          const sig = `${st.size}:${st.mtimeMs}:${walSt?.size ?? 0}:${walSt?.mtimeMs ?? 0}`;
+          const sig = `${st.size}:${st.mtimeMs}:${walSt?.size ?? 0}:${walSt?.mtimeMs ?? 0}:${shmSt?.mtimeMs ?? 0}`;
           candidates.push({ file: full, mtime, sig });
         } catch { /* ignore */ }
       }

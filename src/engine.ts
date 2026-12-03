@@ -50,8 +50,8 @@ export function inWorkspace(cwd: string, roots: string[]): boolean {
 /** 计算半开区间的重叠长度，窗口与历史桶使用同一公式。 */
 function overlap(a: number, b: number, c: number, d: number): number { return Math.max(0, Math.min(b, d) - Math.max(a, c)); }
 
-/** 测速记录携带所属会话；全局重复响应只归属一个会话。 */
-interface OwnedSample { sample: Sample; owner: string; }
+/** 测速记录携带所属会话与来源；全局重复响应只归属一个会话。 */
+interface OwnedSample { sample: Sample; owner: string; source: string; }
 
 /** 按总输出除以总有效耗时求加权参考，不平均单条速率。 */
 function reference(records: OwnedSample[], count: number): number | undefined {
@@ -109,7 +109,7 @@ function select(sessions: Session[], options: Pick<MonitorOptions, 'scope' | 'wo
   const merged = [...agents.values()].map(agent => ({ ...agent, samples: [...ownSamples.get(agent.id)!.values()] }));
   for (const agent of merged) for (const sample of agent.samples) {
     const previous = unique.get(sample.key);
-    if (!previous || !measured(previous.sample) && measured(sample)) unique.set(sample.key, { sample, owner: agent.id });
+    if (!previous || !measured(previous.sample) && measured(sample)) unique.set(sample.key, { sample, owner: agent.id, source: agent.source ?? 'codex' });
   }
   return { agents: merged, samples: [...unique.values()] };
 }
@@ -118,6 +118,8 @@ function select(sessions: Session[], options: Pick<MonitorOptions, 'scope' | 'wo
 export function calculateFrame(sessions: Session[], options: Pick<MonitorOptions, 'scope' | 'workspaces' | 'showEstimates'>, now: number, includeHistory = false): SpeedFrame {
   const selected = select(sessions, options, now);
   const timed = selected.samples.filter(record => measured(record.sample)).sort((a, b) => b.sample.end - a.sample.end || (a.sample.key < b.sample.key ? -1 : a.sample.key > b.sample.key ? 1 : 0));
+  const finalized = timed.filter(record => record.sample.final !== false);
+  const unmeasured = timed.filter(record => record.sample.final === false);
   const live = new Map<string, { measured: number; estimated: number }>();
   const models = includeHistory ? new Map<string, ModelSpeed & { owners: Set<string> }>() : undefined;
   /** 按模型累计与主读数完全相同的速度贡献，并以会话身份去重关联数量。 */
@@ -128,26 +130,48 @@ export function calculateFrame(sessions: Session[], options: Pick<MonitorOptions
     value.owners.add(owner); return value;
   }
   // 建立单次索引，避免每个活跃会话反复过滤、排序整个主机的所有响应。
-  const owned = new Map<string, OwnedSample[]>(), ownReferences = new Map<string, OwnedSample[]>(), modelReferences = new Map<string, OwnedSample[]>();
+  const owned = new Map<string, OwnedSample[]>(), ownReferences = new Map<string, OwnedSample[]>(), modelReferences = new Map<string, OwnedSample[]>(), sourceReferences = new Map<string, OwnedSample[]>();
   const latestByOwner = new Map<string, Sample>();
+  const agentById = new Map<string, Session>();
   for (const record of selected.samples) { const records = owned.get(record.owner) ?? []; records.push(record); owned.set(record.owner, records); }
-  for (const agent of selected.agents) live.set(agent.id, { measured: 0, estimated: 0 });
+  for (const agent of selected.agents) { live.set(agent.id, { measured: 0, estimated: 0 }); agentById.set(agent.id, agent); }
   const counted = includeHistory ? new BucketSeries(now) : undefined, predicted = includeHistory ? new BucketSeries(now) : undefined;
   const windowStart = now - 3000;
-  for (const record of timed) {
-    const { sample, owner } = record;
+  for (const record of finalized) {
+    const { sample, owner, source } = record;
     if (!latestByOwner.has(owner)) latestByOwner.set(owner, sample);
     const own = ownReferences.get(owner) ?? [];
     if (sample.end >= now - 600000 && own.length < 3) { own.push(record); ownReferences.set(owner, own); }
     const model = modelReferences.get(sample.model) ?? [];
     if (model.length < 10) { model.push(record); modelReferences.set(sample.model, model); }
+    const src = sourceReferences.get(source) ?? [];
+    if (src.length < 10) { src.push(record); sourceReferences.set(source, src); }
     const start = sample.end - sampleDuration(sample), rate = sampleRate(sample);
     const contribution = rate * overlap(windowStart, now, start, sample.end) / 3000;
     live.get(owner)!.measured += contribution;
     if (models && contribution > 0) modelValue(sample.model, owner).measuredRate += contribution;
     counted?.add(start, sample.end, rate);
   }
-  const sourceReference = reference(timed, 10);
+  /** 优先取本会话近十分钟最后三条，否则取同模型、同来源近半小时最后十条（与 Agent Speed METRICS 6.2 一致）。 */
+  function estimateSpeedFor(owner: string, modelName: string, source: string): number | undefined {
+    const own = ownReferences.get(owner) ?? [];
+    const model = modelName && modelName !== '未知模型' ? modelReferences.get(modelName) ?? [] : [];
+    const src = sourceReferences.get(source) ?? [];
+    return reference(own, 3) ?? reference(model, 10) ?? reference(src, 10);
+  }
+  if (options.showEstimates) {
+    for (const record of unmeasured) {
+      const { sample, owner, source } = record;
+      const agentModel = agentById.get(owner)?.model ?? sample.model;
+      const speed = estimateSpeedFor(owner, sample.model !== '未知模型' ? sample.model : agentModel, source);
+      if (speed === undefined) continue;
+      const start = sample.end - sampleDuration(sample);
+      const estimate = speed * overlap(windowStart, now, start, sample.end) / 3000;
+      live.get(owner)!.estimated += estimate;
+      if (models && estimate > 0) modelValue(sample.model, owner).estimatedRate += estimate;
+      predicted?.add(start, sample.end, speed);
+    }
+  }
   let activeCount = 0, tools = 0;
   for (const agent of selected.agents) {
     const fresh = agent.lastEvent >= now - 300000 && agent.lastEvent <= now;
@@ -159,10 +183,7 @@ export function calculateFrame(sessions: Session[], options: Pick<MonitorOptions
     if (!fresh || agent.phase !== 'generating') continue;
     activeCount++;
     if (!options.showEstimates || agent.pendingStart === undefined || agent.pendingStart > now) continue;
-    // 优先取本会话近十分钟最后三条，否则取同模型、同来源近半小时最后十条。
-    const own = ownReferences.get(agent.id) ?? [];
-    const model = agent.model && agent.model !== '未知模型' ? modelReferences.get(agent.model) ?? [] : [];
-    const speed = reference(own, 3) ?? reference(model, 10) ?? sourceReference;
+    const speed = estimateSpeedFor(agent.id, agent.model, agent.source ?? 'codex');
     if (speed === undefined) continue;
     const lastEnd = agent.samples.reduce((end, sample) => Math.max(end, sample.end), -Infinity);
     const start = Math.max(agent.pendingStart, lastEnd);
@@ -183,7 +204,7 @@ export function calculateFrame(sessions: Session[], options: Pick<MonitorOptions
     agents.set(agent.id, snapshot(value.measured, value.estimated, Number(fresh && agent.phase === 'generating'), Number(fresh && agent.phase === 'tools'), owned.get(agent.id) ?? [], 1, latestByOwner.get(agent.id)));
   }
   const values = [...live.values()];
-  const aggregate = snapshot(values.reduce((sum, value) => sum + value.measured, 0), values.reduce((sum, value) => sum + value.estimated, 0), activeCount, tools, selected.samples, selected.agents.length, timed[0]?.sample);
+  const aggregate = snapshot(values.reduce((sum, value) => sum + value.measured, 0), values.reduce((sum, value) => sum + value.estimated, 0), activeCount, tools, selected.samples, selected.agents.length, finalized[0]?.sample);
   const measuredBuckets = counted?.result() ?? [], estimatedBuckets = predicted?.result() ?? [];
   const firstSecond = Math.floor(now / 1000) - 299;
   const points = measuredBuckets.map((value, index) => ({ time: (firstSecond + index) * 1000, measured: value, estimated: estimatedBuckets[index]!, rate: value + estimatedBuckets[index]! }));

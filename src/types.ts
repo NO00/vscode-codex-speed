@@ -26,6 +26,8 @@ export interface Sample {
   cacheWriteInput?: number;
   /** 调用对应的模型名。 */
   model: string;
+  /** 是否已完成终态响应（缺省视为 true）；false 表示流式未结束快照，按在途估算处理且不污染参考速度。 */
+  final?: boolean;
 }
 
 /** 供速度引擎消费的会话快照，不保存对话内容。 */
