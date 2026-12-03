@@ -4,16 +4,38 @@
 
 [插件市场介绍（中英文）](https://github.com/NO00/vscode-codex-speed/blob/main/docs/MARKETPLACE.md)。本文保留完整配置、实现限制和开发步骤。
 
-在 VS Code 状态栏查看 **Remote SSH 服务器上的 Codex 输出 token/s**。也支持本机 VS Code、WSL 和开发容器。扩展声明为 `workspace` 类型，在远程窗口中直接运行于远程扩展宿主，读取该用户的 Codex 日志；不需要额外填写 SSH 密码或同步日志。
+在 VS Code 状态栏查看 **Remote SSH 服务器上的 Codex 及多来源 AI 编程工具输出 token/s**。也支持本机 VS Code、WSL 和开发容器。扩展声明为 `workspace` 类型，在远程窗口中直接运行于远程扩展宿主，读取该用户的本地日志；不需要额外填写 SSH 密码或同步日志。
 
-## 监控台（0.1.12）
+## 0.1.13 更新说明（功能新增与问题修复）
 
-悬停状态栏显示简洁摘要；点击直接打开仪表盘，也可执行 **Codex Speed: 打开仪表盘**。面板采用蓝色与浅蓝绿色的开发者监控台布局：宽屏将实时读数与趋势图并排，用量数据横向排列，会话以表格展示并带短 ID；窄窗口自动转为紧凑卡片。蓝色实线为实测部分，浅蓝绿色虚线为含估算合计。面板提供：
+### 功能新增
 
-- 数字式实时读数及实测、估算、等待、工具和空闲状态。
+- **多来源自动监测**：在原有 Codex 基础上接入 5 个来源——**Claude Code**、**Antigravity**、**Qoder CLI（国际版与国内版）**、**CodeBuddy Code**（支持 2.184+ `rawUsage.model_calls` 精确耗时与首 token 延迟）及 **OpenBitFun**（结合账本、`modelRounds` 精确流计时与 `currentContextUsage` 兜底测速）。默认自动探测日志目录并在缺失时静默跳过，可通过 `codexSpeed.sources.*` 分别开关。
+- **状态栏可选额度与悬停明细**：新增 `codexSpeed.statusBarQuota`（`off` / `used` / `remaining`，默认 `used`），在状态栏直接显示主额度窗口比例（≥95% 自动标红警告，快照超过 1 小时显示过期标记）；悬停 Tooltip 同步展示各周期已用比例与重置倒计时。支持 Codex 日志快照、Claude Code 本地用量缓存（含单模型周额度如 `Fable 7d`）及 Antigravity `agy` 用量报告兜底。
+- **仪表盘新增「今日峰值」**：顶部读数区并排展示**近 5 分钟峰值**与**今日峰值（含出现时刻 `HH:MM`）**。今日峰值按 1 秒分桶 + 3 秒滑动平均计算今天全部已定稿实测调用的最大值，并与实时 5 分钟峰值取较大者，不受下方用量范围切换影响。
+- **同步最新官方模型定价（2026-11-21）**：离线价格表新增 **GPT-6.2 Astra / GPT-6.2 Sol**（含 `openai/` 别名、`-fast` 档位与 272K 长上下文分层）以及 **Claude 5.x**、**Gemini 4 Neon / Hydrogen / Carbon / Argon / 3.8 Flash** 等多来源官方单价。
+
+### 问题修复
+
+- **Antigravity 实时速度与多轮对话修复**：
+  - 改用 SQLite 增量游标轮询（`node:sqlite`），解决 Windows NTFS 下打开状态的 `-wal` 文件 `lstat` 缓存延迟导致实时速度卡在 `0.0 tok/s` 的问题。
+  - 修复多轮对话中历史 `executor_metadata` 终止记录阻塞新轮次估算的问题，以及 `USER_INPUT` 与工具完成后未进入生成阶段的问题。
+  - 同步上游 `#77`（超过 1 MiB 的 `gen_metadata` 大行增量略读模型名）、`#78`（识别 `Extra`/`-xhigh` 推理强度并规范化模型名）与 `2.32.1+` 语言服务器改名兼容。
+- **多来源用量汇总与估算隔离修复**：
+  - 将 5 个新增来源的样本保留期放宽至 **30 天**，修复“今天 / 近 7 天 / 近 30 天”的请求数、Token 与 API 等值费用统计偏少的问题。
+  - 未定稿的流式分片（`final: false`）走估算通道而非实测通道，且跨会话第三级速度回退按来源独立统计，避免不同来源互相污染估算参考。
+- **Claude Code 与 Qoder CLI 兼容性修复**：
+  - 同步 Claude Code `#61/#67`（API 重试期间暂停估算，合成错误行立即结束轮次）与 `#79`（已完成请求收到更早的重放快照时不再重开生成中状态）。
+  - 同步 Qoder CLI `#73`（多行拆分调用中首行无 usage 时保留请求起点，后续带 usage 行可正常测速）。
+
+## 监控台（0.1.13）
+
+悬停状态栏显示简洁摘要与额度倒计时；点击直接打开仪表盘，也可执行 **Codex Speed: 打开仪表盘**。面板采用蓝色与浅蓝绿色的开发者监控台布局：宽屏将实时读数与趋势图并排，用量数据横向排列，会话以表格展示并带短 ID；窄窗口自动转为紧凑卡片。蓝色实线为实测部分，浅蓝绿色虚线为含估算合计。面板提供：
+
+- 数字式实时读数、近 5 分钟峰值与今日峰值（含 `HH:MM` 时刻），以及实测、估算、等待、工具和空闲状态。
 - 1／2／5 分钟曲线，每秒桶分别保存实测和估算，收到完成计数后按调用区间重建历史，替换对应在途估算。蓝线为实测部分，浅蓝绿色虚线为含估算合计；悬停或使用方向键可查看时间、实测、估算与占比。
 - 会话名称、模型、阶段、输出数量及响应数，工作区范围和镜像去重规则沿用监控设置。
-- 可选近 30 分钟、今天、近 7 天、近 30 天的输入、输出、响应数与加权平均速度，默认“今天”。今天按仪表盘客户端时区划分，近 7／30 天是滚动的 7／30 × 24 小时。近五分钟监测峰值仍来自实时曲线，可能含估算。输入可能含缓存 token，平均速度仅使用耗时已知的已完成调用。
+- 可选近 30 分钟、今天、近 7 天、近 30 天的输入、输出、响应数与加权平均速度，默认“今天”。今天按仪表盘客户端时区划分，近 7／30 天是滚动的 7／30 × 24 小时。近五分钟监测峰值来自实时曲线（可能含估算），今日峰值合并今日全部已定稿实测调用与当前实时峰值。输入可能含缓存 token，平均速度仅使用耗时已知的已完成调用。
 - API 等值费用以美元显示，按响应模型区分普通输入、缓存输入和输出；随所选用量范围及工作区范围更新，支持自定义模型单价。
 - 运行概况新增订阅额度与重置时间、首段内容等待、按模型汇总的三秒速度。完整语义与缺失数据处理见[运行概况设计](design/insights.md)。
 - 顶部界面语言、重新扫描和设置操作；连接目录、范围及时区收进可展开的连接详情。切换语言立即更新状态栏和监控台。
@@ -40,7 +62,7 @@
 
 ## API 等值费用
 
-费用卡片显示美元总额、三项费用和逐模型明细，按当前价格快照估算所有选中记录，不代表 Codex 订阅或实际账单。普通输入为总输入减缓存命中（再减去日志单列的缓存写入）；输出已经包含 reasoning，不重复计费。内置单价依据 [OpenAI 官方定价](https://developers.openai.com/api/docs/pricing)，快照日期为 2026-10-27。已核对模型的长上下文加价按单条响应输入总数判断。
+费用卡片显示美元总额、三项费用和逐模型明细，按当前价格快照估算所有选中记录，不代表 Codex 订阅或实际账单。普通输入为总输入减缓存命中（再减去日志单列的缓存写入）；输出已经包含 reasoning，不重复计费。内置单价依据 [OpenAI 官方定价](https://developers.openai.com/api/docs/pricing)及多来源模型公开单价，快照日期为 2026-11-21（含 GPT-6.2 Astra／Sol、Claude 5.x、Gemini 4 等）。已核对模型的长上下文加价按单条响应输入总数判断。
 
 未知模型显示“未计价”；缓存拆分或输入总数缺失时仅计算能够确定的分项，显示“已知费用小计”和完整计价覆盖率。单独记录的缓存写入不纳入三项费用，并显示排除数量；工具、Fast／Flex／Batch 等档位和地区附加费也不包含。生成中的速度估算不产生费用，费用只来自完成用量。
 
@@ -71,7 +93,7 @@
 ## 安装到 Remote SSH
 
 1. 在本机 VS Code 使用 **Remote - SSH** 连接服务器，并打开一个远程目录。
-2. 按 `Ctrl+Shift+P`，执行 **Extensions: Install from VSIX...（扩展：从 VSIX 安装）**，选择 `vscode-codex-speed-0.1.12.vsix`。
+2. 按 `Ctrl+Shift+P`，执行 **Extensions: Install from VSIX...（扩展：从 VSIX 安装）**，选择 `vscode-codex-speed-0.1.13.vsix`。
 3. 在扩展面板确认 **VSCode Codex Speed** 位于 **SSH: 服务器名 — 已安装**。如果只安装在本地，点击扩展上的 **Install in SSH: 服务器名**。必要时执行 **Developer: Reload Window**。
 4. 在服务器上以同一个用户运行 Codex。底部状态栏会出现 `Codex … tok/s`；新会话自动发现最多约需 5 秒，之后默认每半秒读取新增日志。点击状态栏打开仪表盘，使用面板顶部按钮重新扫描或打开设置。
 
@@ -127,6 +149,12 @@
 | `codexSpeed.pollIntervalMs` | `500` | 增量读取和状态栏刷新间隔，500～10000 毫秒 |
 | `codexSpeed.scanDays` | `3` | 最近修改过的日志范围，1～30 天；旧日期目录中恢复的会话也会被发现 |
 | `codexSpeed.showEstimates` | `true` | 显示带 `~` 的生成中估算 |
+| `codexSpeed.statusBarQuota` | `used` | 状态栏额度展示：`off`、`used`（已用）或 `remaining`（剩余），≥95% 预警 |
+| `codexSpeed.sources.claude` | `true` | 自动监测 Claude Code 日志与本地用量缓存 |
+| `codexSpeed.sources.antigravity` | `true` | 自动监测 Antigravity SQLite 轨迹库与 `agy` 额度兜底 |
+| `codexSpeed.sources.qoder` | `true` | 自动监测 Qoder CLI（国际版与国内版）日志 |
+| `codexSpeed.sources.codebuddy` | `true` | 自动监测 CodeBuddy Code 会话日志 |
+| `codexSpeed.sources.openbitfun` | `true` | 自动监测 OpenBitFun 账本与会话日志 |
 | `codexSpeed.priceOverrides` | `{}` | 覆盖每模型的普通输入、缓存输入、输出美元单价（每百万 token），立即重算 |
 
 命令面板提供 **Codex Speed: 查看测速详情 / 重新扫描日志 / 打开设置 / 查看诊断日志**。日志仅记录运行提示、路径及操作系统错误代码，位于 VS Code 扩展日志区域的 `logs/codex-speed.log`；单个文件超过约 1 MiB 时轮转。点击“查看测速详情”后也可以看到文件位置。
@@ -163,7 +191,7 @@ Windows 真实宿主测试示例：
 
 若本机为使用版本子目录的 Windows 安装，且更新锁阻止启动，可使用 `bash scripts/host-test.sh --copy-installed "/path/to/VS Code"`。脚本把当前版本复制到 `.vscode-test/isolated-installed`，仅在副本的产品元数据中关闭 Windows 安装器更新协调，原安装保持只读。这适合验证当前已安装版本，不代表最低版本验证。
 
-产物位于 `artifacts/vscode-codex-speed-0.1.12.vsix`。从 0.1.2 起，打包使用 `docs/MARKETPLACE.md` 作为面向使用者的中英文首页，独立 PNG 图标位于 `assets/icon.png`；0.1.3 同时包含清单和运行时翻译资源。详细的中英文 README 仅保留在仓库。服务器不需要安装 Node.js 依赖。为兼容 Marketplace 上传端，包内路径只使用 ASCII 字符；设计和验证文档见 `docs/设计说明.md` 与 `docs/验证记录.md`。
+产物位于 `artifacts/vscode-codex-speed-0.1.13.vsix`。从 0.1.2 起，打包使用 `docs/MARKETPLACE.md` 作为面向使用者的中英文首页，独立 PNG 图标位于 `assets/icon.png`；0.1.3 同时包含清单和运行时翻译资源。详细的中英文 README 仅保留在仓库。服务器不需要安装 Node.js 依赖。为兼容 Marketplace 上传端，包内路径只使用 ASCII 字符；设计和验证文档见 `docs/设计说明.md` 与 `docs/验证记录.md`。
 
 `bash scripts/check-package.sh` 可独立校验现有安装包；也可在命令末尾传入待检查的 VSIX 路径。检查包括路径编码退化后的重名、非 ASCII 路径、实际 Publisher、版本、入口和中英文使用说明。
 

@@ -4,15 +4,37 @@ English | [简体中文](https://github.com/NO00/vscode-codex-speed/blob/main/do
 
 See the [bilingual Marketplace overview](https://github.com/NO00/vscode-codex-speed/blob/main/docs/MARKETPLACE.md) for a quick user guide. This document retains the full configuration, limitations, and development instructions.
 
-Monitor **Codex output tokens per second on a Remote SSH server** from the VS Code status bar. Local VS Code, WSL, and development containers are also supported by the extension's workspace-host architecture.
+Monitor **Codex and multi-source AI coding agent output tokens per second on a Remote SSH server** from the VS Code status bar. Local VS Code, WSL, and development containers are also supported by the extension's workspace-host architecture.
 
-The extension runs as a `workspace` extension. In a remote window, it reads Codex logs directly on the remote extension host, using that host's user account. No additional SSH credentials or log synchronization are needed.
+The extension runs as a `workspace` extension. In a remote window, it reads local agent logs directly on the remote extension host, using that host's user account. No additional SSH credentials or log synchronization are needed.
 
 > This is an independent extension, not an official OpenAI extension or part of Agent Speed.
 
-## Monitoring console (0.1.12)
+## What's New in 0.1.13 (Features & Bug Fixes)
 
-Hover over the status item for a compact summary. Click it, or run **Codex Speed: Open Dashboard**, to open the dashboard beside your editor. It includes a digital speed readout, measured/estimated state, 1/2/5-minute charts, session/model/phase summaries, and usage statistics for the last 30 minutes, today, the last 7 days or the last 30 days. Today is the default and follows the dashboard client’s time zone; 7/30-day windows are rolling 7/30 × 24 hours. The toolbar contains language selection, rescan and Settings. Connection metadata, including the client time zone, is available in an expandable details section.
+### New Features
+
+- **Multi-source auto-detection**: Added 5 log sources alongside Codex — **Claude Code**, **Antigravity**, **Qoder CLI (International & CN)**, **CodeBuddy Code** (with 2.184+ `rawUsage.model_calls` duration and TTFT), and **OpenBitFun** (combining ledger records, `modelRounds` stream timing, and `currentContextUsage` fallback). Sources auto-detect directories, silently skip when absent, and can be toggled individually via `codexSpeed.sources.*`.
+- **Optional status bar quota & hover details**: Added `codexSpeed.statusBarQuota` (`off` / `used` / `remaining`, default `used`) to show primary quota usage in the status bar with a red alert at ≥95% and a stale marker after 1 hour. Hover tooltips show per-window usage and reset countdowns, supporting Codex rate-limit snapshots, Claude Code local usage caches (including per-model weekly quotas such as `Fable 7d`), and Antigravity `agy` fallback reports.
+- **Today peak in dashboard**: Displays **Today peak** (with `HH:MM` timestamp) next to the **5-minute peak** in the top readout. Today peak uses 1-second buckets and a 3-second trailing average across all finalized measured calls today, merges with the live 5-minute peak, and stays accurate regardless of the selected usage period.
+- **Updated model pricing snapshot (2026-11-21)**: Added **GPT-6.2 Astra / GPT-6.2 Sol** (including `openai/` aliases, `-fast` tiers, and 272K long-context pricing) along with **Claude 5.x** and **Gemini 4 Neon / Hydrogen / Carbon / Argon / 3.8 Flash** rates.
+
+### Bug Fixes
+
+- **Antigravity live speed & multi-turn fixes**:
+  - Switched to SQLite incremental cursor polling (`node:sqlite`) to prevent stale Windows NTFS `-wal` metadata from leaving live speed stuck at `0.0 tok/s`.
+  - Fixed historical `executor_metadata` termination rows blocking generation estimates in multi-turn conversations, and fixed `USER_INPUT` / completed tool steps entering the generating phase.
+  - Ported upstream `#77` (incremental skimming of >1 MiB `gen_metadata` rows for model names), `#78` (`Extra`/`-xhigh` reasoning effort normalization), and 2.32.1+ language server rename compatibility.
+- **Multi-source usage totals & fallback isolation**:
+  - Extended non-Codex sample retention to **30 days**, fixing undercounted Today / 7d / 30d requests, tokens, and API-equivalent costs.
+  - Routed unfinalized streaming chunks (`final: false`) through the estimate path instead of measured counts, and isolated tier-3 cross-session fallback references per source.
+- **Claude Code & Qoder CLI compatibility fixes**:
+  - Ported Claude Code `#61/#67` (pause estimates during API retries; end turns immediately on synthetic error rows) and `#79` (ignore older replayed snapshots for finished requests).
+  - Ported Qoder CLI `#73` (preserve request start times on multi-line split calls when the first line omits usage).
+
+## Monitoring console (0.1.13)
+
+Hover over the status item for a compact summary and quota countdown. Click it, or run **Codex Speed: Open Dashboard**, to open the dashboard beside your editor. It includes a digital speed readout, 5-minute and today peaks (with `HH:MM` timestamp), measured/estimated state, 1/2/5-minute charts, session/model/phase summaries, and usage statistics for the last 30 minutes, today, the last 7 days or the last 30 days. Today is the default and follows the dashboard client’s time zone; 7/30-day windows are rolling 7/30 × 24 hours. The toolbar contains language selection, rescan and Settings. Connection metadata, including the client time zone, is available in an expandable details section.
 
 The console uses blue for measured speed and teal for estimates. Wide windows place the live reading beside the trend chart, show usage in a horizontal strip, and align sessions in a table with short IDs. Narrow windows switch to compact cards.
 
@@ -40,7 +62,7 @@ Model speeds sum to the main three-second reading, including the same measured a
 
 ## API-equivalent cost
 
-The dashboard shows USD totals, uncached input, cached input and output costs, with a per-model breakdown for the selected usage period and workspace scope. Completed usage is priced using the displayed offline snapshot, rather than the price that applied on each historical date. This is an API equivalent, not your Codex subscription bill. Prices were verified against [official OpenAI pricing](https://developers.openai.com/api/docs/pricing) on 2026-10-27. Known long-context multipliers apply per request.
+The dashboard shows USD totals, uncached input, cached input and output costs, with a per-model breakdown for the selected usage period and workspace scope. Completed usage is priced using the displayed offline snapshot, rather than the price that applied on each historical date. This is an API equivalent, not your Codex subscription bill. Prices were verified against [official OpenAI pricing](https://developers.openai.com/api/docs/pricing) and published multi-source model rates on 2026-11-21 (including GPT-6.2 Astra/Sol, Claude 5.x, and Gemini 4). Known long-context multipliers apply per request.
 
 Uncached input subtracts cache hits and separately reported cache writes from total input. Reasoning is already included in output. Unknown models remain **Unpriced**; missing input or cache details produce a **Known subtotal** with coverage information. Separately logged cache writes, tool charges, service tiers (Fast/Flex/Batch, etc.) and regional premiums are excluded. In-flight speed estimates never create usage charges.
 
@@ -69,7 +91,7 @@ Command Palette titles and Settings descriptions always follow the VS Code displ
 ## Install in a Remote SSH window
 
 1. Connect to your server using **Remote - SSH** and open a remote folder.
-2. Open the Command Palette and run **Extensions: Install from VSIX...**. Select `vscode-codex-speed-0.1.12.vsix`.
+2. Open the Command Palette and run **Extensions: Install from VSIX...**. Select `vscode-codex-speed-0.1.13.vsix`.
 3. Confirm that **VSCode Codex Speed** appears under **SSH: your-server — Installed** in the Extensions view. If it is installed only locally, select **Install in SSH: your-server**. Run **Developer: Reload Window** if needed.
 4. Run Codex on the server as the same user. The status bar will show `Codex … tok/s`. New sessions are normally discovered within about five seconds, and existing logs are polled every second by default. Click the item to open the dashboard, whose toolbar offers rescanning and Settings.
 
@@ -132,6 +154,12 @@ If an end event is missing, a session can retain its generation estimate until f
 | `codexSpeed.pollIntervalMs` | `500` | Incremental reads and display refresh interval, from 500 to 10000 ms |
 | `codexSpeed.scanDays` | `3` | Include recently modified logs from the last 1–30 days; resumed sessions in older date folders can also be discovered |
 | `codexSpeed.showEstimates` | `true` | Show generation estimates marked with `~` |
+| `codexSpeed.statusBarQuota` | `used` | Status bar quota display: `off`, `used`, or `remaining` (red alert at ≥95%) |
+| `codexSpeed.sources.claude` | `true` | Auto-detect Claude Code logs and local usage cache |
+| `codexSpeed.sources.antigravity` | `true` | Auto-detect Antigravity SQLite trajectories and `agy` quota fallback |
+| `codexSpeed.sources.qoder` | `true` | Auto-detect Qoder CLI (International & CN) logs |
+| `codexSpeed.sources.codebuddy` | `true` | Auto-detect CodeBuddy Code session logs |
+| `codexSpeed.sources.openbitfun` | `true` | Auto-detect OpenBitFun ledger and session logs |
 | `codexSpeed.priceOverrides` | `{}` | Per-model uncached input, cached input and output USD prices per million tokens; reprices immediately |
 
 The Command Palette provides these commands:
@@ -175,7 +203,7 @@ If no executable path is supplied, `@vscode/test-electron` downloads a separate 
 
 For a Windows installation using version subdirectories, an updater lock may prevent a new instance from starting. Use `bash scripts/host-test.sh --copy-installed "/path/to/VS Code"` to create an isolated copy under `.vscode-test/isolated-installed`. Only that copy's product metadata is adjusted to disable Windows installer update coordination; the original installation remains read-only. This tests the installed version, not necessarily the minimum supported version.
 
-The package is generated at `artifacts/vscode-codex-speed-0.1.12.vsix`. Starting with 0.1.2, `docs/MARKETPLACE.md` supplies the bilingual user-facing Marketplace overview, and `assets/icon.png` supplies the extension's own icon. Version 0.1.3 includes manifest and runtime translations. The detailed Chinese/English README files remain in the repository. No Node.js dependency installation is required on the server. All VSIX paths use ASCII characters for upload compatibility. Architecture and validation documents remain in the source repository at `docs/设计说明.md` and `docs/验证记录.md`.
+The package is generated at `artifacts/vscode-codex-speed-0.1.13.vsix`. Starting with 0.1.2, `docs/MARKETPLACE.md` supplies the bilingual user-facing Marketplace overview, and `assets/icon.png` supplies the extension's own icon. Version 0.1.3 includes manifest and runtime translations. The detailed Chinese/English README files remain in the repository. No Node.js dependency installation is required on the server. All VSIX paths use ASCII characters for upload compatibility. Architecture and validation documents remain in the source repository at `docs/设计说明.md` and `docs/验证记录.md`.
 
 Run `bash scripts/check-package.sh` to inspect an existing package, optionally passing a VSIX path. Checks reject duplicate paths after lossy ASCII conversion, non-ASCII paths, incorrect publisher/version metadata, and missing entry points or user documentation.
 
