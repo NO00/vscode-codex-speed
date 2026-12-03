@@ -21,10 +21,11 @@ Codex 0.0 tok/s               当前无输出 / Idle
 - **多来源自动监测**：除 Codex 外，自动支持 **Claude Code、Antigravity、Qoder CLI（国际版／国内版）、CodeBuddy Code、OpenBitFun**，未安装时自动忽略，也可按需在设置中单独开关。
 - **状态栏额度显示**：新增状态栏额度提示（默认显示已用比例，可切换为剩余比例或关闭），用量 ≥95% 时标红提醒；悬停可查看各周期已用比例与重置倒计时。
 - **仪表盘今日峰值**：顶部同时展示「近 5 分钟峰值」与「今日峰值（含出现时刻）」，切换统计周期也不会丢失。
-- **模型定价更新**：同步至 **2026-11-21** 官方定价，新增 GPT-6.2 Astra / Sol、Claude 5.x、Gemini 4 等模型单价。
+- **模型定价更新**：核验同步至 **2026-12-03** 官方定价，新增 GPT-6.2 Astra / Sol、Claude 5.x、Gemini 4 等模型单价。
 
 **问题修复**
 
+- 修复状态栏固定显示 `Codex` 前缀的问题，改为动态显示当前实际使用的 CLI 来源名称（多工具并行时显示 `Agents`）。
 - 修复部分场景下实时速度停留在 `0.0 tok/s` 或多轮对话中未能及时显示生成速度的问题。
 - 修复今日／7 天／30 天请求数、Token 总量与 API 等值费用统计偏少的问题。
 - 修复接口重试、多行拆分日志及历史快照回放导致的测速不准或状态误判。
@@ -89,10 +90,11 @@ Codex 0.0 tok/s               当前无输出 / Idle
 - **Multi-source auto-detection**: Automatically monitors **Claude Code, Antigravity, Qoder CLI (International & CN), CodeBuddy Code, and OpenBitFun** alongside Codex. Uninstalled tools are silently skipped, and each source can be toggled individually.
 - **Status bar quota display**: Shows subscription quota directly in the status bar (`used`, `remaining`, or `off`), highlighting usage at ≥95% in red, with per-window usage and reset countdowns on hover.
 - **Today peak in dashboard**: Displays **Today peak** (with timestamp) next to the **5-minute peak**, staying visible across all usage range selections.
-- **Updated model pricing**: Synced to **2026-11-21** rates, adding GPT-6.2 Astra / Sol, Claude 5.x, and Gemini 4 models.
+- **Updated model pricing**: Verified against **2026-12-03** official rates, adding GPT-6.2 Astra / Sol, Claude 5.x, and Gemini 4 models.
 
 **Bug Fixes**
 
+- Fixed the status bar always showing a hardcoded `Codex` prefix instead of the active CLI source name (displays `Agents` when multiple tools run concurrently).
 - Fixed cases where live speed remained stuck at `0.0 tok/s` or failed to update during multi-turn conversations.
 - Fixed undercounted Today / 7-day / 30-day request counts, token totals, and API-equivalent costs.
 - Fixed speed inaccuracies and stale generation states caused by API retries, multi-line split logs, and replayed snapshots.

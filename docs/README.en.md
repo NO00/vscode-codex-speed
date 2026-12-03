@@ -22,9 +22,11 @@ Monitor real-time output speed (`tok/s`), usage, API-equivalent cost, and subscr
 - **Multi-source monitoring**: Added Claude Code, Antigravity, Qoder CLI (International & CN), CodeBuddy Code, and OpenBitFun with per-source toggles (`codexSpeed.sources.*`).
 - **Status bar quota**: Added `codexSpeed.statusBarQuota` (`used` / `remaining` / `off`) with high-usage warning styling and hover countdowns, including Claude Code per-model weekly quotas and Antigravity `agy` fallback.
 - **Today peak**: Added **Today peak** (with `HH:MM` timestamp) alongside the 5-minute peak in the dashboard header.
-- **Updated pricing (2026-11-21)**: Added GPT-6.2 Astra / Sol (including `-fast` and 272K long-context tiers), Claude 5.x, and Gemini 4 model rates.
+- **Updated pricing (verified 2026-12-03)**: Added GPT-6.2 Astra / Sol (including `-fast` and 272K long-context tiers), Claude 5.x, and Gemini 4 model rates.
 
 ### Bug Fixes
+
+- **Dynamic status bar source label**: Fixed the status bar always showing a hardcoded `Codex` prefix; it now dynamically displays the active or most recently used CLI source name (or `Agents` with a tooltip breakdown when multiple sources run concurrently).
 
 - **Antigravity live speed & polling**: Switched to SQLite incremental cursor polling to resolve Windows NTFS `-wal` stale reads causing `0.0 tok/s`; fixed multi-turn termination detection, >1 MiB model skimming (#77), `Extra`/`-xhigh` effort normalization (#78), and 2.32.1+ process rename compatibility.
 - **Multi-source history & estimates**: Extended non-Codex sample retention to 30 days to align Today / 7d / 30d totals and costs; routed unfinalized streaming chunks through estimates and isolated tier-3 fallback references per source.
@@ -96,7 +98,7 @@ All settings use VS Code's `machine` scope—add them to **User Settings** or **
 ## Metrics & Privacy
 
 - **Speed calculation**: Follows Agent Speed's trailing 3-second window. In-flight estimates (`~`) are derived from recent measured calls and replaced by completed log counts once available.
-- **Cost estimates**: Calculated from an offline public price snapshot (`2026-11-21`) as an API-equivalent reference, not your actual subscription bill.
+- **Cost estimates**: Calculated from an offline public price snapshot (verified `2026-12-03`) as an API-equivalent reference, not your actual subscription bill.
 - **Privacy**: Reads local metadata only (timestamps, token counts, model IDs, working directories). Never persists conversation text, modifies tool settings, reads credentials, or makes model requests.
 
 ## Development & Release

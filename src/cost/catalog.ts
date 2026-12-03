@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { ModelPrice, PriceBook } from './types';
 
-/** 标准文本 API 价格快照，来源 OpenAI / Anthropic / Google 官方定价与 Agent Speed 价格表 v10。 */
-export const PRICE_DATE = '2026-11-21';
+/** 标准文本 API 价格快照，来源 OpenAI / Anthropic / Google 官方定价（2026-12-03 核验）与 Agent Speed 价格表 v10。 */
+export const PRICE_DATE = '2026-12-03';
 /** 模型文档确认的长上下文倍率；严格大于 272K 才适用。 */
 const longContext = { threshold: 272000, input: 2, cachedInput: 2, output: 1.5 };
 /** Claude Haiku 5.5 超过 100K 输入时整体按 5 倍长上下文计费。 */
