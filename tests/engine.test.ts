@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { calculate, calculateFrame, inWorkspace, sampleRate } from '../src/engine';
+import { sourceDisplayName } from '../src/sources/types';
 import fs from 'node:fs';
 import { Phase, Session } from '../src/types';
 import { row, session, response } from './helpers';
@@ -163,4 +164,40 @@ test('工作区按完整路径边界过滤，缺失耗时与未来时间记录�
   response(b, 1000000, 1001000, 5000);
   assert.equal(calculate([a, b], { ...options, scope: 'workspace', workspaces: ['/project'] }, 1001000).output, 50);
   assert.equal(calculate([a], options, 999999).output, 0);
+});
+
+test('状态栏来源随当前实际活跃 CLI 动态切换，空闲时保留最近活跃来源，并行多来源按贡献排序', () => {
+  const now = 2000000;
+  const oldCodex = {
+    source: 'codex' as const, file: '/codex/old.jsonl', id: 'codex-old', cwd: '/proj',
+    model: 'gpt-6.2-sol', phase: 'idle' as const, pendingStart: undefined, lastEvent: now - 600000,
+    samples: [{ key: 'cx-1', start: now - 602000, end: now - 600000, output: 100, input: 1000, model: 'gpt-6.2-sol' }]
+  };
+  const activeAntigravity = {
+    source: 'antigravity' as const, file: '/ag/a.db', id: 'ag-1', cwd: '/proj',
+    model: 'gemini-4-neon', phase: 'generating' as const, pendingStart: now - 3000, lastEvent: now - 500,
+    samples: [{ key: 'ag-1', start: now - 20000, end: now - 18000, output: 150, input: 1000, model: 'gemini-4-neon' }]
+  };
+  // Antigravity 生成中、Codex 空闲：sources 应只含 antigravity
+  const agOnly = calculate([oldCodex, activeAntigravity], options, now);
+  assert.deepEqual(agOnly.sources, ['antigravity']);
+  assert.equal(sourceDisplayName(agOnly.sources![0]!), 'Antigravity');
+
+  // Antigravity 刚完成进入空闲后，仍应保留最近活跃的 antigravity 而不是回退到旧 Codex
+  const idleAg = { ...activeAntigravity, phase: 'idle' as const, pendingStart: undefined };
+  const afterIdle = calculate([oldCodex, idleAg], options, now + 10000);
+  assert.deepEqual(afterIdle.sources, ['antigravity']);
+
+  // 多来源同时贡献速度时按贡献降序返回
+  const activeClaude = {
+    source: 'claude' as const, file: '/claude/c.jsonl', id: 'cl-1', cwd: '/proj',
+    model: 'claude-sonnet-5', phase: 'generating' as const, pendingStart: now - 3000, lastEvent: now - 200,
+    samples: [{ key: 'cl-1', start: now - 20000, end: now - 19000, output: 120, input: 1000, model: 'claude-sonnet-5' }]
+  };
+  const both = calculate([oldCodex, activeAntigravity, activeClaude], options, now);
+  assert.deepEqual(both.sources, ['claude', 'antigravity']);
+  assert.equal(sourceDisplayName('claude'), 'Claude');
+  assert.equal(sourceDisplayName('qoder'), 'Qoder');
+  assert.equal(sourceDisplayName('codebuddy'), 'CodeBuddy');
+  assert.equal(sourceDisplayName('openbitfun'), 'OpenBitFun');
 });

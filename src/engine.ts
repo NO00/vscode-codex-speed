@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { MonitorOptions, Sample, Session, Snapshot } from './types';
+import type { SourceKind } from './sources/types';
 import type { ModelSpeed } from './metrics/types';
 
 /** 一秒桶分别保存日志计数与在途估算，完成记录到达后整条序列重新计算。 */
@@ -193,18 +194,44 @@ export function calculateFrame(sessions: Session[], options: Pick<MonitorOptions
     predicted?.add(start, now, speed);
   }
   /** 根据实际数值给出来源与占比；零贡献估算不能覆盖实测状态。 */
-  function snapshot(measuredRate: number, estimatedRate: number, active: number, toolCount: number, records: OwnedSample[], sessionCount: number, latest: Sample | undefined): Snapshot {
+  function snapshot(measuredRate: number, estimatedRate: number, active: number, toolCount: number, records: OwnedSample[], sessionCount: number, latest: Sample | undefined, sources?: SourceKind[]): Snapshot {
     const rate = measuredRate + estimatedRate;
     const kind = estimatedRate > 0 ? 'estimated' : measuredRate > 0 ? 'measured' : active > 0 ? 'waiting' : toolCount > 0 ? 'tools' : 'idle';
-    return { rate, kind, measuredRate, estimatedRate, estimatedShare: rate > 0 ? estimatedRate / rate : 0, active, sessions: sessionCount, responses: records.length, output: records.reduce((sum, record) => sum + record.sample.output, 0), latest };
+    return { rate, kind, measuredRate, estimatedRate, estimatedShare: rate > 0 ? estimatedRate / rate : 0, active, sessions: sessionCount, responses: records.length, output: records.reduce((sum, record) => sum + record.sample.output, 0), latest, sources };
   }
   const agents = new Map<string, Snapshot>();
+  const liveBySource = new Map<SourceKind, number>();
+  const generatingSources = new Set<SourceKind>();
+  const toolsSources = new Set<SourceKind>();
+  const latestBySource = new Map<SourceKind, number>();
   for (const agent of selected.agents) {
     const value = live.get(agent.id)!, fresh = agent.lastEvent >= now - 300000 && agent.lastEvent <= now;
-    agents.set(agent.id, snapshot(value.measured, value.estimated, Number(fresh && agent.phase === 'generating'), Number(fresh && agent.phase === 'tools'), owned.get(agent.id) ?? [], 1, latestByOwner.get(agent.id)));
+    const src: SourceKind = agent.source ?? 'codex';
+    const agentLatest = latestByOwner.get(agent.id);
+    agents.set(agent.id, snapshot(value.measured, value.estimated, Number(fresh && agent.phase === 'generating'), Number(fresh && agent.phase === 'tools'), owned.get(agent.id) ?? [], 1, agentLatest, [src]));
+    const agentRate = value.measured + value.estimated;
+    if (agentRate > 0) liveBySource.set(src, (liveBySource.get(src) ?? 0) + agentRate);
+    if (fresh && agent.phase === 'generating') generatingSources.add(src);
+    else if (fresh && agent.phase === 'tools') toolsSources.add(src);
+    const activityAt = Math.max(agent.lastEvent, agentLatest?.end ?? 0);
+    if (activityAt > (latestBySource.get(src) ?? -Infinity)) latestBySource.set(src, activityAt);
+  }
+  let activeSources: SourceKind[] = [];
+  if (liveBySource.size > 0) {
+    activeSources = [...liveBySource.entries()]
+      .sort((a, b) => b[1] - a[1] || (latestBySource.get(b[0]) ?? 0) - (latestBySource.get(a[0]) ?? 0) || a[0].localeCompare(b[0]))
+      .map(([src]) => src);
+  } else if (generatingSources.size > 0) {
+    activeSources = [...generatingSources].sort((a, b) => (latestBySource.get(b) ?? 0) - (latestBySource.get(a) ?? 0) || a.localeCompare(b));
+  } else if (toolsSources.size > 0) {
+    activeSources = [...toolsSources].sort((a, b) => (latestBySource.get(b) ?? 0) - (latestBySource.get(a) ?? 0) || a.localeCompare(b));
+  } else if (latestBySource.size > 0) {
+    const mostRecent = [...latestBySource.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]![0];
+    activeSources = [mostRecent];
   }
   const values = [...live.values()];
-  const aggregate = snapshot(values.reduce((sum, value) => sum + value.measured, 0), values.reduce((sum, value) => sum + value.estimated, 0), activeCount, tools, selected.samples, selected.agents.length, finalized[0]?.sample);
+  const aggregate = snapshot(values.reduce((sum, value) => sum + value.measured, 0), values.reduce((sum, value) => sum + value.estimated, 0), activeCount, tools, selected.samples, selected.agents.length, finalized[0]?.sample, activeSources);
   const measuredBuckets = counted?.result() ?? [], estimatedBuckets = predicted?.result() ?? [];
   const firstSecond = Math.floor(now / 1000) - 299;
   const points = measuredBuckets.map((value, index) => ({ time: (firstSecond + index) * 1000, measured: value, estimated: estimatedBuckets[index]!, rate: value + estimatedBuckets[index]! }));

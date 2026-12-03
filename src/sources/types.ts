@@ -5,6 +5,18 @@ import type { QuotaSnapshot } from '../metrics/types';
 /** 插件支持的所有 Agent 日志来源标识。 */
 export type SourceKind = 'codex' | 'codebuddy' | 'openbitfun' | 'claude' | 'antigravity' | 'qoder';
 
+/** 状态栏与提示中使用的简短来源展示名。 */
+export function sourceDisplayName(kind: SourceKind): string {
+  switch (kind) {
+    case 'codex': return 'Codex';
+    case 'claude': return 'Claude';
+    case 'antigravity': return 'Antigravity';
+    case 'qoder': return 'Qoder';
+    case 'codebuddy': return 'CodeBuddy';
+    case 'openbitfun': return 'OpenBitFun';
+  }
+}
+
 /** 可选来源开关，默认全部自动探测（缺少对应目录时静默跳过）。 */
 export interface SourceToggles {
   codebuddy: boolean;

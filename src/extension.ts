@@ -20,7 +20,7 @@ import { OpenBitFunSource } from './sources/openbitfun';
 import { ClaudeCodeSource } from './sources/claude';
 import { AntigravitySource } from './sources/antigravity';
 import { QoderCliSource } from './sources/qoder';
-import type { SourceProvider, SourceToggles } from './sources/types';
+import { sourceDisplayName, type SourceProvider, type SourceToggles } from './sources/types';
 
 /** 使用客户端显示语言；Remote SSH 宿主不读取服务器系统语言。 */
 let translate: Translate = vscode.l10n.t;
@@ -76,20 +76,29 @@ function readQuotaMode(): StatusBarQuotaMode {
   return mode === 'off' || mode === 'remaining' || mode === 'used' ? mode : 'used';
 }
 
+/** 根据当前活跃或最近来源选择状态栏前缀：单一来源显示实际 CLI 名称，多来源并行时显示 Agents。 */
+export function statusSourceLabel(state: MonitorState): string {
+  const sources = state.snapshot.sources;
+  if (!sources || sources.length === 0) return 'Codex';
+  if (sources.length === 1) return sourceDisplayName(sources[0]!);
+  return 'Agents';
+}
+
 /** 将当前计算结果映射为状态栏文字，历史调用不回填实时速度；可选附加额度周期百分比。 */
 export function statusText(state: MonitorState, quotaMode: StatusBarQuotaMode = 'off'): string {
-  if (state.error) return `$(warning) Codex ${t('Logs')}`;
+  const label = statusSourceLabel(state);
+  if (state.error) return `$(warning) ${label} ${t('Logs')}`;
   const s = state.snapshot;
   const quota = formatStatusBarQuota(state.quota, quotaMode);
   const quotaSuffix = quota ? ` · ${quota.text}` : '';
-  if (s.sessions === 0) return `$(pulse) Codex -- tok/s${quotaSuffix}`;
+  if (s.sessions === 0) return `$(pulse) ${label} -- tok/s${quotaSuffix}`;
   const number = s.rate.toFixed(1);
   const suffix = s.active > 1 ? ` · ${t('{0} agents', s.active)}` : '';
   const limit = state.limited ? ` · ${t('Partial')}` : '';
-  if (s.kind === 'estimated') return `$(pulse) Codex ~${number} tok/s${suffix}${limit}${quotaSuffix}`;
-  if (s.kind === 'waiting') return `$(pulse) Codex -- tok/s · ${t('Waiting for counts')}${suffix}${limit}${quotaSuffix}`;
-  if (s.kind === 'tools') return `$(tools) Codex 0.0 tok/s · ${t('Tools')}${limit}${quotaSuffix}`;
-  return `$(pulse) Codex ${number} tok/s${suffix}${limit}${quotaSuffix}`;
+  if (s.kind === 'estimated') return `$(pulse) ${label} ~${number} tok/s${suffix}${limit}${quotaSuffix}`;
+  if (s.kind === 'waiting') return `$(pulse) ${label} -- tok/s · ${t('Waiting for counts')}${suffix}${limit}${quotaSuffix}`;
+  if (s.kind === 'tools') return `$(tools) ${label} 0.0 tok/s · ${t('Tools')}${limit}${quotaSuffix}`;
+  return `$(pulse) ${label} ${number} tok/s${suffix}${limit}${quotaSuffix}`;
 }
 
 /** 构造纯文本内容的 Markdown tooltip，日志中的模型和路径不会被当成命令执行。 */
@@ -103,6 +112,7 @@ export function tooltip(state: MonitorState, options: MonitorOptions, host: stri
     tools: t('Waiting for tool results'), idle: t('Idle')
   }[s.kind];
   tip.appendText(t('Output speed: {0} tok/s\n{1}\nSessions: {2} · generating: {3}\n', `${s.kind === 'estimated' ? '~' : ''}${s.rate.toFixed(1)}`, source, s.sessions, s.active));
+  if (s.sources?.length) tip.appendText(t('Source: {0}\n', s.sources.map(sourceDisplayName).join(' · ')));
   if (s.estimatedShare > 0) tip.appendText(t('Measured {0} · estimated {1} tok/s ({2}%)\n', s.measuredRate.toFixed(1), s.estimatedRate.toFixed(1), Math.round(s.estimatedShare * 100)));
   if (s.latest && measured(s.latest)) tip.appendText(t('Model: {0}\n', s.latest.model === '未知模型' ? t('Unknown model') : s.latest.model));
   if (state.quota && state.quota.state !== 'unavailable' && state.quota.snapshot?.windows.length) {

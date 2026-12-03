@@ -96,6 +96,8 @@ export interface Snapshot {
   output: number;
   /** 最近一条具备有效耗时的响应。 */
   latest: Sample | undefined;
+  /** 当前贡献速度或最近活跃的日志来源列表（按实时贡献与活跃度排序）。 */
+  sources?: SourceKind[];
 }
 
 /** 只允许写入操作信息和错误代码的诊断接口。 */
