@@ -400,7 +400,7 @@ function uriToPath(uri: string): string {
   return uri;
 }
 
-/** 兼容 Antigravity 2.32.1 语言服务器改名（language_server_* 与 language_server）。 */
+/** 兼容 Antigravity 2.32.1 语言服务器改名（language_server_* 与 language_server）以及 #90 T3 Code 的 antigravity acp 进程。 */
 export function isAntigravityLanguageServer(executable: string, args: string[], windows = process.platform === 'win32'): boolean {
   const normalized = executable.replace(/\\/g, '/');
   let name = normalized.slice(normalized.lastIndexOf('/') + 1);
@@ -408,6 +408,7 @@ export function isAntigravityLanguageServer(executable: string, args: string[], 
     name = name.toLowerCase();
     if (name.endsWith('.exe')) name = name.slice(0, -4);
   }
+  if (name === 'antigravity') return args[0] === 'acp';
   if (!name.startsWith('language_server_') && name !== 'language_server') return false;
   if (['/Antigravity.app/', '/Antigravity IDE.app/', '/Gemini.app/'].some(app => normalized.includes(app))) return true;
   const hasAppDataDir = args.some(a => a === '--app_data_dir' || a.startsWith('--app_data_dir='));
@@ -465,7 +466,33 @@ function groupDisplayName(raw: unknown): string | undefined {
   return trimmed;
 }
 
-/** 解析 Antigravity 语言服务器汇总或 agy 用量报告的额度窗口（支持 camelCase 与 snake_case）。 */
+/** 上游 QUOTAS 9.4 (#86)：从 bucketId/id 推断空名称分组的展示名。 */
+function bucketIdName(bucket: Record<string, unknown>, snake: boolean): string | undefined {
+  const raw = bucket.bucketId ?? (snake ? bucket.id : undefined);
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const folded = raw.trim().toLowerCase();
+  if (folded.startsWith('gemini')) return 'Gemini';
+  if (folded.startsWith('3p')) return 'Claude/GPT';
+  return undefined;
+}
+
+function buildBucketWindow(bucket: Record<string, unknown>, useSnake: boolean, groupName?: string): QuotaWindow | undefined {
+  if (bucket.disabled === true) return undefined;
+  const kind = bucketKind(bucket, useSnake);
+  const rem = remainingFraction(bucket, useSnake);
+  if (!kind || rem === undefined) return undefined;
+  const resetsAt = parseTimeMs(bucket.resetTime ?? (useSnake ? bucket.reset_time : undefined));
+  const baseLabel = kind === 'fiveHour' ? '5h' : '7d';
+  return {
+    kind,
+    label: groupName ? `${groupName} ${baseLabel}` : undefined,
+    minutes: kind === 'fiveHour' ? 300 : 10080,
+    usedPercent: (1 - rem) * 100,
+    resetsAt
+  };
+}
+
+/** 解析 Antigravity 语言服务器汇总或 agy 用量报告的额度窗口（支持 camelCase、snake_case、空名称分组与顶层 buckets，#86）。 */
 export function parseAntigravitySummaryWindows(body: Record<string, unknown>, snake = false): QuotaWindow[] {
   const nested = asObject(body.response);
   const root = nested ?? body;
@@ -475,26 +502,68 @@ export function parseAntigravitySummaryWindows(body: Record<string, unknown>, sn
   for (const rawGroup of groups) {
     const group = asObject(rawGroup);
     if (!group) continue;
-    const gName = groupDisplayName(group.displayName ?? (useSnake ? group.name : undefined));
+    const rawName = group.displayName ?? (useSnake ? group.name : undefined);
+    const blankName = typeof rawName !== 'string' || !rawName.trim();
+    const gName = blankName ? undefined : groupDisplayName(rawName);
     const buckets = Array.isArray(group.buckets) ? group.buckets : [];
     for (const rawBucket of buckets) {
       const bucket = asObject(rawBucket);
-      if (!bucket || bucket.disabled === true) continue;
-      const kind = bucketKind(bucket, useSnake);
-      const rem = remainingFraction(bucket, useSnake);
-      if (!kind || rem === undefined) continue;
-      const resetsAt = parseTimeMs(bucket.resetTime ?? (useSnake ? bucket.reset_time : undefined));
-      const baseLabel = kind === 'fiveHour' ? '5h' : '7d';
-      out.push({
-        kind,
-        label: gName ? `${gName} ${baseLabel}` : undefined,
-        minutes: kind === 'fiveHour' ? 300 : 10080,
-        usedPercent: (1 - rem) * 100,
-        resetsAt
-      });
+      if (!bucket) continue;
+      const win = buildBucketWindow(bucket, useSnake, blankName ? bucketIdName(bucket, useSnake) : gName);
+      if (win) out.push(win);
     }
   }
+  // #86：兼容顶层 buckets，按 bucketId 推断分组名，不覆盖 groups 中已给出的同类窗口。
+  const rootBuckets = Array.isArray(root.buckets) ? root.buckets : [];
+  for (const rawBucket of rootBuckets) {
+    const bucket = asObject(rawBucket);
+    if (!bucket) continue;
+    const inferred = bucketIdName(bucket, useSnake);
+    if (!inferred) continue;
+    const win = buildBucketWindow(bucket, useSnake, inferred);
+    if (!win) continue;
+    const exists = out.some(item => item.kind === win.kind && item.label === win.label);
+    if (!exists) out.push(win);
+  }
   return out;
+}
+
+const QUOTA_RETAIN_MS = 24 * 3600 * 1000;
+
+/** 上游 #86：后续成功响应漏掉某个额度窗口时，保留旧值直到重置时间或 24 小时后过期。 */
+export function mergeAntigravityQuotaWindows(
+  previous: { window: QuotaWindow; seenAt: number }[],
+  next: QuotaWindow[],
+  now: number
+): { window: QuotaWindow; seenAt: number }[] {
+  const keyOf = (w: QuotaWindow): string => `${w.label ?? ''}|${w.kind}`;
+  const nextByKey = new Map<string, QuotaWindow>();
+  for (const w of next) nextByKey.set(keyOf(w), w);
+  const result: { window: QuotaWindow; seenAt: number }[] = [];
+  const placed = new Set<string>();
+  for (const prev of previous) {
+    const key = keyOf(prev.window);
+    const updated = nextByKey.get(key);
+    if (updated) {
+      result.push({ window: updated, seenAt: now });
+      placed.add(key);
+      continue;
+    }
+    const resetPassed = prev.window.resetsAt !== undefined && now >= prev.window.resetsAt;
+    const expired = now - prev.seenAt >= QUOTA_RETAIN_MS;
+    if (!resetPassed && !expired) {
+      result.push(prev);
+      placed.add(key);
+    }
+  }
+  for (const w of next) {
+    const key = keyOf(w);
+    if (!placed.has(key)) {
+      result.push({ window: w, seenAt: now });
+      placed.add(key);
+    }
+  }
+  return result;
 }
 
 /** 解析 `agy -p /usage --output-format json` 报告输出，不读取任何登录凭证。 */
@@ -510,6 +579,32 @@ export function parseAgyUsageReport(output: string, now = Date.now()): QuotaSnap
   return { observed: now, plan: 'Antigravity', windows };
 }
 
+function expandHomePath(raw: string, home: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '~') return home;
+  if (/^~[\\/]/.test(trimmed)) return path.resolve(home, trimmed.slice(2));
+  return trimmed;
+}
+
+/** 解析 T3 Code 根目录（#90）：读取 T3CODE_HOME（展开 ~ 且仅接受绝对路径），缺省为 ~/.t3。 */
+export function resolveT3CodeHome(env = process.env, home = os.homedir()): string | undefined {
+  const raw = env.T3CODE_HOME?.trim();
+  if (!raw) return path.join(home, '.t3');
+  const expanded = expandHomePath(raw, home);
+  return path.isAbsolute(expanded) ? path.normalize(expanded) : undefined;
+}
+
+/** 解析 Orca 数据根目录（#105/#108）：Windows 取 APPDATA，macOS 取 Library/Application Support，Linux 取 XDG_CONFIG_HOME 或 ~/.config。 */
+export function resolveOrcaDataDir(env = process.env, home = os.homedir(), platform = process.platform): string {
+  if (platform === 'win32') {
+    const appData = env.APPDATA?.trim();
+    return appData ? path.normalize(appData) : path.join(home, 'AppData', 'Roaming');
+  }
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support');
+  const xdg = env.XDG_CONFIG_HOME?.trim();
+  return xdg && path.isAbsolute(xdg) ? path.normalize(xdg) : path.join(home, '.config');
+}
+
 /** 解析 Antigravity 三个官方存储目录（显式排除 *-backup 备份目录）。 */
 export function resolveAntigravityStores(home = os.homedir()): string[] {
   const base = path.join(home, '.gemini');
@@ -518,6 +613,60 @@ export function resolveAntigravityStores(home = os.homedir()): string[] {
     path.join(base, 'antigravity'),
     path.join(base, 'antigravity-ide')
   ];
+}
+
+async function listPlainSubfolders(root: string): Promise<string[]> {
+  let entries;
+  try {
+    const st = await fs.lstat(root);
+    if (!st.isDirectory() || st.isSymbolicLink()) return [];
+    entries = await fs.readdir(root, { withFileTypes: true });
+  } catch { return []; }
+  return entries
+    .filter(e => e.isDirectory() && !e.isSymbolicLink())
+    .map(e => e.name)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+async function hasConversationsDir(store: string): Promise<boolean> {
+  if (path.basename(store).toLowerCase().endsWith('-backup')) return false;
+  try {
+    const st = await fs.lstat(path.join(store, 'conversations'));
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch { return false; }
+}
+
+/** 自动发现原生 Antigravity、T3 Code（#90）与 Orca（#105/#108）的全部存储目录。 */
+export async function discoverAntigravityStores(
+  home = os.homedir(),
+  env = process.env,
+  platform = process.platform
+): Promise<string[]> {
+  const stores = [...resolveAntigravityStores(home)];
+  const seen = new Set(stores.map(s => path.normalize(s).toLowerCase()));
+  const pushIfValid = async (candidate: string): Promise<void> => {
+    const norm = path.normalize(candidate).toLowerCase();
+    if (seen.has(norm)) return;
+    if (await hasConversationsDir(candidate)) {
+      seen.add(norm);
+      stores.push(candidate);
+    }
+  };
+  const t3 = resolveT3CodeHome(env, home);
+  if (t3) {
+    const providers = path.join(t3, 'userdata', 'providers', 'antigravity');
+    for (const instance of await listPlainSubfolders(providers)) {
+      await pushIfValid(path.join(providers, instance, 'antigravity-acp'));
+    }
+  }
+  const orcaSessions = path.join(resolveOrcaDataDir(env, home, platform), 'orca', 'agy-sessions');
+  const geminiSessions = path.join(home, '.gemini', 'sessions');
+  for (const root of [orcaSessions, geminiSessions]) {
+    for (const slot of await listPlainSubfolders(root)) {
+      await pushIfValid(path.join(root, slot));
+    }
+  }
+  return stores;
 }
 
 interface SqliteStatement {
@@ -811,20 +960,23 @@ function runCommandAsync(bin: string, args: string[], env: NodeJS.ProcessEnv, ti
   });
 }
 
-/** 只读 Antigravity 来源：读取 SQLite 对话数据库（含 #77/#78）并支持 agy 用量报告额度兜底。 */
+/** 只读 Antigravity 来源：读取 SQLite 对话数据库（含 #77/#78/#90/#105）并支持 agy 用量报告额度兜底（含 #86 窗口保留）。 */
 export class AntigravitySource implements SourceProvider {
   readonly kind = 'antigravity' as const;
   private tracked = new Map<string, TrackedAntigravityDb>();
   private lastScanAt = 0;
+  private lastStoreDiscoveryAt = 0;
+  private activeStores: string[] = [];
   private cachedSessions: Session[] = [];
   private cachedQuota: QuotaSnapshot | undefined;
+  private retainedQuotaWindows: { window: QuotaWindow; seenAt: number }[] = [];
   private lastAgyCheck = 0;
   private agyRunning = false;
   private agySupported: boolean | undefined;
   private disposed = false;
 
   constructor(
-    private readonly stores: string[] = resolveAntigravityStores(),
+    private readonly customStores?: string[],
     private readonly enableAgyFallback = true
   ) {}
 
@@ -832,6 +984,12 @@ export class AntigravitySource implements SourceProvider {
     if (this.disposed) return { sessions: [], readErrors: 0, limited: false };
     if (force || now - this.lastScanAt >= 500) {
       this.lastScanAt = now;
+      if (this.customStores) {
+        this.activeStores = this.customStores;
+      } else if (force || now - this.lastStoreDiscoveryAt >= 5000 || this.activeStores.length === 0) {
+        this.lastStoreDiscoveryAt = now;
+        this.activeStores = await discoverAntigravityStores();
+      }
       await this.scanStores(options, now);
     }
     if (this.enableAgyFallback && !this.agyRunning && (force || now - this.lastAgyCheck >= AGY_POLL_INTERVAL_MS)) {
@@ -850,7 +1008,7 @@ export class AntigravitySource implements SourceProvider {
     const cutoff = now - options.scanDays * 86400000;
     const candidates: { file: string; mtime: number; sig: string; dbSize: number; hasWal: boolean }[] = [];
 
-    for (const store of this.stores) {
+    for (const store of this.activeStores) {
       // 绝不读取 *-backup 备份目录。
       if (path.basename(store).toLowerCase().endsWith('-backup')) continue;
       const convDir = path.join(store, 'conversations');
@@ -932,7 +1090,14 @@ export class AntigravitySource implements SourceProvider {
       const out = await runCommandAsync(bin, ['-p', '/usage', '--output-format', 'json', '--print-timeout', '30s'], childEnv, 35000);
       if (out && !this.disposed) {
         const snap = parseAgyUsageReport(out, now);
-        if (snap) this.cachedQuota = snap;
+        if (snap) {
+          this.retainedQuotaWindows = mergeAntigravityQuotaWindows(this.retainedQuotaWindows, snap.windows, now);
+          this.cachedQuota = {
+            observed: now,
+            plan: snap.plan,
+            windows: this.retainedQuotaWindows.map(entry => entry.window)
+          };
+        }
       }
     } catch {
       // agy 不存在或未登录时静默跳过。

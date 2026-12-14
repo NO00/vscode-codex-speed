@@ -35,7 +35,7 @@ function inspectContent(content: unknown): { interrupt: boolean; hasToolUse: boo
   return { interrupt, hasToolUse };
 }
 
-/** 解析 Claude Code / Claude Desktop 会话 JSONL；包含上游 #61/#67（错误与重试）及 #79（旧快照不重开已完成请求）。 */
+/** 解析 Claude Code / Claude Desktop 会话 JSONL；包含上游 #61/#67（错误与重试）、#79/#101（旧快照不重开已结束或中断请求）。 */
 export class ClaudeParser implements LineSessionParser {
   readonly source = 'claude' as const;
   readonly file: string;
@@ -49,12 +49,22 @@ export class ClaudeParser implements LineSessionParser {
   samples: Sample[] = [];
 
   private preciseStart = false;
+  private turnEndMs: number | undefined;
   private recent = new Map<string, TrackedClaudeSample>();
   private recentOrder: string[] = [];
 
   constructor(file: string) {
     this.file = file;
     this.id = `claude:${file}`;
+  }
+
+  /** 中断、结束轮次的工具结果或合成 API 错误行结束当前轮次并记录结束时刻（#101）。 */
+  private endTurn(ts: number): void {
+    this.pendingStart = undefined;
+    this.preciseStart = false;
+    this.firstContent = undefined;
+    this.turnEndMs = ts;
+    this.phase = 'idle';
   }
 
   consume(line: string): void {
@@ -83,10 +93,7 @@ export class ClaudeParser implements LineSessionParser {
 
     if (type === 'user') {
       if (contentInfo.interrupt || row.toolEndsTurn === true) {
-        this.pendingStart = undefined;
-        this.preciseStart = false;
-        this.firstContent = undefined;
-        this.phase = 'idle';
+        this.endTurn(ts);
       } else {
         if (!this.preciseStart) this.pendingStart = ts;
         this.firstContent = undefined;
@@ -108,13 +115,8 @@ export class ClaudeParser implements LineSessionParser {
 
     const modelName = typeof message?.model === 'string' && message.model.trim() ? message.model.trim() : undefined;
     if (modelName === '<synthetic>') {
-      // 上游 #61/#67：合成 API 错误行表示请求已放弃，立即结束本轮并归零速度。
-      if (row.isApiErrorMessage === true) {
-        this.pendingStart = undefined;
-        this.preciseStart = false;
-        this.firstContent = undefined;
-        this.phase = 'idle';
-      }
+      // 上游 #61/#67/#101：合成 API 错误行表示请求已放弃，立即结束本轮并记录结束时刻。
+      if (row.isApiErrorMessage === true) this.endTurn(ts);
       return;
     }
 
@@ -143,8 +145,8 @@ export class ClaudeParser implements LineSessionParser {
     let tracked = this.recent.get(key);
     let replay = false;
     if (tracked) {
-      // 上游 #79：已完成请求收到时间戳更早或相等的重复快照时，不重新打开生成阶段。
-      replay = tracked.final && ts <= tracked.sample.end;
+      // 上游 #79/#101：已终态或已被本轮结束截断的请求收到时间戳更早或相等的重放快照时，合并用量但不重开生成阶段。
+      replay = ts <= tracked.sample.end && (tracked.final || (this.turnEndMs !== undefined && tracked.sample.end <= this.turnEndMs));
       tracked.sample.end = Math.max(tracked.sample.end, ts);
       tracked.sample.firstContent = tracked.sample.firstContent !== undefined ? Math.min(tracked.sample.firstContent, ts) : ts;
       tracked.sample.input = Math.max(tracked.sample.input, totalInput);

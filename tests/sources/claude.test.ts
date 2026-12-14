@@ -55,6 +55,34 @@ test('Claude Code 修复 #79：已完成请求收到更早的重放快照时不�
   assert.equal(parser.samples[0]!.output, 150, '保留最大输出计数');
 });
 
+test('Claude Code 修复 #101：中断或错误结束轮次后，旧分片重放合并用量但不重开生成状态', () => {
+  const parser = new ClaudeParser('/virtual/claude-101.jsonl');
+  const t0 = Date.parse('2026-12-10T10:00:00.000Z');
+  parser.consume(JSON.stringify({ timestamp: new Date(t0).toISOString(), type: 'user', sessionId: 'c101', message: { content: 'hi' } }));
+  parser.consume(JSON.stringify({
+    timestamp: new Date(t0 + 2000).toISOString(), type: 'assistant', sessionId: 'c101',
+    message: { id: 'msg-cut', model: 'claude-sonnet-5-5', stop_reason: null, usage: { input_tokens: 100, output_tokens: 40 } }
+  }));
+  assert.equal(parser.phase, 'generating');
+  // 用户中断结束轮次（消息没有 stop_reason）
+  parser.consume(JSON.stringify({
+    timestamp: new Date(t0 + 3000).toISOString(), type: 'user', sessionId: 'c101',
+    message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] }
+  }));
+  assert.equal(parser.phase, 'idle');
+  // 重放该被中断消息的更早分片：应合并用量但保持 idle
+  parser.consume(JSON.stringify({
+    timestamp: new Date(t0 + 1800).toISOString(), type: 'assistant', sessionId: 'c101',
+    message: { id: 'msg-cut', model: 'claude-sonnet-5-5', stop_reason: null, usage: { input_tokens: 120, output_tokens: 60 } }
+  }));
+  assert.equal(parser.phase, 'idle', '被中断轮次的旧分片重放不得重开生成状态');
+  assert.equal(parser.samples[0]!.output, 60, '重放分片的更大用量仍应合并');
+  // 中断后的新请求仍能正常进入生成中
+  parser.consume(JSON.stringify({ timestamp: new Date(t0 + 5000).toISOString(), type: 'user', sessionId: 'c101', message: { content: 'next' } }));
+  assert.equal(parser.phase, 'generating');
+  assert.equal(parser.pendingStart, t0 + 5000);
+});
+
 test('Claude Code 未完成流式响应（final=false）走估算通道，且不同来源第三级回退不混池', () => {
   const parser = new ClaudeParser('/virtual/claude-stream.jsonl');
   const t0 = Date.parse('2026-11-28T10:00:00.000Z');

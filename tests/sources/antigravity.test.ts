@@ -5,11 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   AntigravitySource,
+  discoverAntigravityStores,
   isAgyVersionSupported,
   isAntigravityLanguageServer,
+  mergeAntigravityQuotaWindows,
   normalizeAntigravityModel,
   parseAgyUsageReport,
   parseAntigravityEffort,
+  parseAntigravitySummaryWindows,
   readAntigravityDb,
   skimAntigravityGeneration
 } from '../../src/sources/antigravity';
@@ -284,6 +287,60 @@ test('Antigravity WAL 增量游标轮询：打开状态的 WAL 写入无需依�
     src.dispose();
   } finally {
     try { writer?.close(); } catch { /* ignore */ }
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity 修复 #86：支持顶层 buckets、空分组名推断，并在后续响应遗漏窗口时保留至重置', () => {
+  const t0 = Date.parse('2026-12-10T10:00:00Z');
+  const reset = t0 + 3 * 3600 * 1000;
+  const parsed = parseAntigravitySummaryWindows({
+    groups: [{ displayName: '   ', buckets: [{ bucketId: 'gemini-pro-5h', remainingFraction: 0.6, resetTime: new Date(reset).toISOString() }] }],
+    buckets: [
+      { bucketId: 'gemini-pro-5h', remainingFraction: 0.99 }, // 不应覆盖 groups 中已有的 Gemini 5h
+      { bucketId: '3p-weekly', remainingFraction: 0.25, resetTime: new Date(reset + 86400000).toISOString() }
+    ]
+  });
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0]!.label, 'Gemini 5h');
+  assert.ok(Math.abs(parsed[0]!.usedPercent - 40) < 1e-6);
+  assert.equal(parsed[1]!.label, 'Claude/GPT 7d');
+  assert.ok(Math.abs(parsed[1]!.usedPercent - 75) < 1e-6);
+
+  // 第一轮有 Gemini 5h 与 Claude/GPT 7d；第二轮服务端漏掉 Gemini 5h，重置前应保留
+  const round1 = mergeAntigravityQuotaWindows([], parsed, t0);
+  const round2 = mergeAntigravityQuotaWindows(round1, [parsed[1]!], t0 + 60000);
+  assert.equal(round2.length, 2, '重置前缺失的 Gemini 5h 应保留在原位');
+  assert.equal(round2[0]!.window.label, 'Gemini 5h');
+  // 跨过重置时刻后不再保留缺失窗口
+  const round3 = mergeAntigravityQuotaWindows(round2, [parsed[1]!], reset + 1000);
+  assert.equal(round3.length, 1);
+  assert.equal(round3[0]!.window.label, 'Claude/GPT 7d');
+});
+
+test('Antigravity #90/#105：自动发现 T3 Code 与 Orca 会话目录并识别 antigravity acp 进程', async () => {
+  assert.equal(isAntigravityLanguageServer('/home/u/.t3/tools/antigravity', ['acp', '--app-data-dir', 'antigravity-acp'], false), true);
+  assert.equal(isAntigravityLanguageServer('/home/u/antigravity', ['--version'], false), false);
+
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-stores-'));
+  try {
+    const t3Store = path.join(root, 't3home', 'userdata', 'providers', 'antigravity', 'inst-1', 'antigravity-acp');
+    const orcaSlot = path.join(root, 'xdg', 'orca', 'agy-sessions', 'chat-1');
+    const orcaBackup = path.join(root, 'xdg', 'orca', 'agy-sessions', 'chat-1-backup');
+    const geminiSlot = path.join(root, '.gemini', 'sessions', 'slot-a');
+    for (const dir of [t3Store, orcaSlot, orcaBackup, geminiSlot]) {
+      await fs.mkdir(path.join(dir, 'conversations'), { recursive: true });
+    }
+    const found = await discoverAntigravityStores(
+      root,
+      { T3CODE_HOME: path.join(root, 't3home'), XDG_CONFIG_HOME: path.join(root, 'xdg') },
+      'linux'
+    );
+    assert.ok(found.includes(t3Store), '应发现 T3 Code Antigravity 存储');
+    assert.ok(found.includes(orcaSlot), '应发现 Orca agy-sessions 存储');
+    assert.ok(found.includes(geminiSlot), '应发现 ~/.gemini/sessions 存储');
+    assert.ok(!found.includes(orcaBackup), '不得读取 *-backup 备份目录');
+  } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
 });
