@@ -3,7 +3,7 @@ import type { MonitorOptions, Session } from '../types';
 import type { QuotaSnapshot } from '../metrics/types';
 
 /** 插件支持的所有 Agent 日志来源标识。 */
-export type SourceKind = 'codex' | 'codebuddy' | 'openbitfun' | 'claude' | 'antigravity' | 'qoder';
+export type SourceKind = 'codex' | 'codebuddy' | 'openbitfun' | 'claude' | 'antigravity' | 'qoder' | 'commandcode';
 
 /** 状态栏与提示中使用的简短来源展示名。 */
 export function sourceDisplayName(kind: SourceKind): string {
@@ -14,6 +14,7 @@ export function sourceDisplayName(kind: SourceKind): string {
     case 'qoder': return 'Qoder';
     case 'codebuddy': return 'CodeBuddy';
     case 'openbitfun': return 'OpenBitFun';
+    case 'commandcode': return 'Command Code';
   }
 }
 
@@ -24,6 +25,7 @@ export interface SourceToggles {
   claude: boolean;
   antigravity: boolean;
   qoder: boolean;
+  commandcode?: boolean;
 }
 
 /** 单次来源轮询结果；只返回元数据、计数与可选账户额度。 */

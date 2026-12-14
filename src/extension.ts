@@ -20,6 +20,7 @@ import { OpenBitFunSource } from './sources/openbitfun';
 import { ClaudeCodeSource } from './sources/claude';
 import { AntigravitySource } from './sources/antigravity';
 import { QoderCliSource } from './sources/qoder';
+import { CommandCodeSource } from './sources/commandcode';
 import { sourceDisplayName, type SourceProvider, type SourceToggles } from './sources/types';
 
 /** 使用客户端显示语言；Remote SSH 宿主不读取服务器系统语言。 */
@@ -46,7 +47,8 @@ function readOptions(): MonitorOptions {
     openbitfun: config.get<boolean>('sources.openbitfun', true),
     claude: config.get<boolean>('sources.claude', true),
     antigravity: config.get<boolean>('sources.antigravity', true),
-    qoder: config.get<boolean>('sources.qoder', true)
+    qoder: config.get<boolean>('sources.qoder', true),
+    commandcode: config.get<boolean>('sources.commandcode', true)
   };
   return {
     home: resolveHome(config.get<string>('codexHome', '')),
@@ -67,6 +69,7 @@ function createExtraProviders(sources?: SourceToggles): SourceProvider[] {
   if (sources?.claude !== false) list.push(new ClaudeCodeSource());
   if (sources?.antigravity !== false) list.push(new AntigravitySource());
   if (sources?.qoder !== false) list.push(new QoderCliSource());
+  if (sources?.commandcode !== false) list.push(new CommandCodeSource());
   return list;
 }
 

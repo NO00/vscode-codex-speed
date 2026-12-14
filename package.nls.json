@@ -30,5 +30,6 @@
   "config.sources.openbitfun": "Auto-detect and read OpenBitFun usage ledger and session timing files. Never reads config/app.json. Silently skipped when absent.",
   "config.sources.claude": "Auto-detect and read Claude Code session JSONL logs and local cachedUsageUtilization quota (no credentials or API calls). Silently skipped when absent.",
   "config.sources.antigravity": "Auto-detect and read Antigravity SQLite conversation databases (~/.gemini/antigravity*, excluding backups) and agy CLI usage report quota fallback. Silently skipped when absent.",
-  "config.sources.qoder": "Auto-detect and read Qoder CLI / Desktop App session JSONL logs (~/.qoder and ~/.qoder-cn). Silently skipped when absent."
+  "config.sources.qoder": "Auto-detect and read Qoder CLI / Desktop App session JSONL logs (~/.qoder and ~/.qoder-cn). Silently skipped when absent.",
+  "config.sources.commandcode": "Auto-detect and read Command Code session JSONL logs (~/.commandcode/projects). Silently skipped when absent."
 }
