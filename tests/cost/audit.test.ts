@@ -58,6 +58,29 @@ test('GPT-6.2 Astra 与 Sol（含 openai/ 前缀和 -fast 模式）及多来源�
   money(estimateCost([record({ model: 'claude-haiku-5-5', input: 120000, cachedInput: 80000 })]).usd, .049);
 });
 
+test('GPT-6.3 Astra（含 openai/ 与 -fast，不含 -ultrafast）及 Antigravity Orchestrator 别名定价准确', () => {
+  for (const [model, short, long] of [
+    ['gpt-6.3-astra', .592, 2.36],
+    ['openai/gpt-6.3-astra', .592, 2.36],
+    ['gpt-6.3-astra-fast', 1.184, 4.72],
+    ['openai/gpt-6.3-astra-fast', 1.184, 4.72]
+  ] as const) {
+    money(estimateCost([record({ model })]).usd, short);
+    money(estimateCost([record({ model, input: 300000, cachedInput: 200000 })]).usd, long);
+  }
+  // OpenAI 模型页声明 GPT-6.3 Astra 不支持 Ultrafast，须保持未计价
+  assert.equal(findPrice('gpt-6.3-astra-ultrafast', defaultPrices).source, 'unknown');
+  // 上游 #89：Antigravity Orchestrator (Neon) 与 Hydrogen executor 别名
+  for (const [model, expected] of [
+    ['gemini-pro-orchestrator-neon', .222],
+    ['Orchestrator (Neon)', .222],
+    ['gemini-flash-worker-agy', .111],
+    ['Gemini 4 Hydrogen (Orchestrator)', .111]
+  ] as const) {
+    money(estimateCost([record({ model, cacheWriteInput: undefined })]).usd, expected);
+  }
+});
+
 test('缺失缓存写入数不能冒充明确为零，普通输入费用保持未知', () => {
   const result = estimateCost([record({ cacheWriteInput: undefined })]);
   assert.equal(result.complete, 0);

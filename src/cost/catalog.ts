@@ -1,14 +1,16 @@
 import crypto from 'node:crypto';
 import { ModelPrice, PriceBook } from './types';
 
-/** 标准文本 API 价格快照，来源 OpenAI / Anthropic / Google 官方定价（2026-12-03 核验）与 Agent Speed 价格表 v10。 */
-export const PRICE_DATE = '2026-12-03';
+/** 标准文本 API 价格快照，来源 OpenAI / Anthropic / Google 官方定价与 Agent Speed 价格表 v15（2026-12-14 核验）。 */
+export const PRICE_DATE = '2026-12-14';
 /** 模型文档确认的长上下文倍率；严格大于 272K 才适用。 */
 const longContext = { threshold: 272000, input: 2, cachedInput: 2, output: 1.5 };
 /** Claude Haiku 5.5 超过 100K 输入时整体按 5 倍长上下文计费。 */
 const haikuLongContext = { threshold: 100000, input: 5, cachedInput: 5, output: 5 };
 /** 只收录核对过的模型；不把相似名称自动映射到别的收费模型。 */
 const builtin: Readonly<Record<string, ModelPrice>> = {
+  'gpt-6.3-astra': { input: 8, cachedInput: 0.4, output: 40, cacheWrites: true, longContext },
+  'gpt-6.3-astra-fast': { input: 16, cachedInput: 0.8, output: 80, cacheWrites: true, longContext },
   'gpt-6.2-astra': { input: 8, cachedInput: 0.4, output: 40, cacheWrites: true, longContext },
   'gpt-6.2-astra-fast': { input: 16, cachedInput: 0.8, output: 80, cacheWrites: true, longContext },
   'gpt-6.2-sol': { input: 2, cachedInput: 0.1, output: 10, cacheWrites: true, longContext },
@@ -37,6 +39,8 @@ const builtin: Readonly<Record<string, ModelPrice>> = {
 /** 仅使用官方模型文档或上游价格表确认的别名（按小写匹配），不剥除任意日期后缀猜价格。 */
 const aliases: Readonly<Record<string, string>> = {
   'gpt-5.6': 'gpt-5.6-sol',
+  'openai/gpt-6.3-astra': 'gpt-6.3-astra',
+  'openai/gpt-6.3-astra-fast': 'gpt-6.3-astra-fast',
   'openai/gpt-6.2-astra': 'gpt-6.2-astra',
   'openai/gpt-6.2-astra-fast': 'gpt-6.2-astra-fast',
   'openai/gpt-6.2-sol': 'gpt-6.2-sol',
@@ -50,6 +54,8 @@ const aliases: Readonly<Record<string, string>> = {
   'gemini-4-neon-medium': 'gemini-4-neon',
   'gemini-4-neon-high': 'gemini-4-neon',
   'gemini-4-neon-xhigh': 'gemini-4-neon',
+  'gemini-pro-orchestrator-neon': 'gemini-4-neon',
+  'orchestrator (neon)': 'gemini-4-neon',
   'gemini 4 hydrogen': 'gemini-4-hydrogen',
   'gemini 4 hydrogen (low)': 'gemini-4-hydrogen',
   'gemini 4 hydrogen (medium)': 'gemini-4-hydrogen',
@@ -59,6 +65,8 @@ const aliases: Readonly<Record<string, string>> = {
   'gemini-4-hydrogen-medium': 'gemini-4-hydrogen',
   'gemini-4-hydrogen-high': 'gemini-4-hydrogen',
   'gemini-4-hydrogen-xhigh': 'gemini-4-hydrogen',
+  'gemini-flash-worker-agy': 'gemini-4-hydrogen',
+  'gemini 4 hydrogen (orchestrator)': 'gemini-4-hydrogen',
   'gemini 4 carbon': 'gemini-4-carbon',
   'gemini 4 carbon (low)': 'gemini-4-carbon',
   'gemini 4 carbon (medium)': 'gemini-4-carbon',
