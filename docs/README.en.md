@@ -9,28 +9,24 @@ Monitor real-time output speed (`tok/s`), usage, API-equivalent cost, and subscr
 ## Features
 
 - **Live status bar speed & quota**: Displays trailing 3-second output `tok/s` with optional subscription quota (`≥95%` red alert); hover for latest model, duration, and reset countdowns.
-- **Multi-source auto-detection**: Supports Codex out of the box plus **Claude Code, Antigravity, Qoder CLI, CodeBuddy Code, and OpenBitFun**, silently skipping uninstalled tools.
+- **Multi-source auto-detection**: Supports Codex out of the box plus **Claude Code, Antigravity, Qoder CLI, CodeBuddy Code, OpenBitFun, and Command Code**, silently skipping uninstalled tools.
 - **Native Remote SSH support**: Reads logs directly on the remote extension host, aggregating all host sessions or only the active workspace.
 - **Interactive dashboard**: Click the status item for 1/2/5-minute charts, 5-minute & today peaks (with timestamps), per-model live speed, first-content wait, and session breakdowns.
 - **Usage & API-equivalent cost**: Summarizes tokens, requests, and estimated USD cost across 30m / Today / 7d / 30d with customizable per-model prices.
 - **Multi-language & local-only privacy**: Supports English, Simplified Chinese, and Traditional Chinese with instant switching; strictly read-only on local logs with no uploads, credential access, or extra API calls.
 
-## Changelog (0.1.13)
+## Changelog (0.1.14)
 
 ### New Features
 
-- **Multi-source monitoring**: Added Claude Code, Antigravity, Qoder CLI (International & CN), CodeBuddy Code, and OpenBitFun with per-source toggles (`codexSpeed.sources.*`).
-- **Status bar quota**: Added `codexSpeed.statusBarQuota` (`used` / `remaining` / `off`) with high-usage warning styling and hover countdowns, including Claude Code per-model weekly quotas and Antigravity `agy` fallback.
-- **Today peak**: Added **Today peak** (with `HH:MM` timestamp) alongside the 5-minute peak in the dashboard header.
-- **Updated pricing (verified 2026-12-03)**: Added GPT-6.2 Astra / Sol (including `-fast` and 272K long-context tiers), Claude 5.x, and Gemini 4 model rates.
+- **GPT-6.3 Astra & Orchestrator pricing (verified 2026-12-14)**: Added `gpt-6.3-astra` (including `openai/` alias, `-fast` tier, and 272K long-context rates; `-ultrafast` remains unpriced per OpenAI docs) plus Antigravity Orchestrator (Neon / Hydrogen) aliases (#89).
+- **Command Code source (#102)**: Added auto-detection for Command Code v3 session logs under `~/.commandcode/projects` (skipping sidecars and copied history), toggleable via `codexSpeed.sources.commandcode`.
+- **Expanded Antigravity discovery (#90/#105)**: Automatically discovers Antigravity stores created by **T3 Code** (`$T3CODE_HOME` / `~/.t3`) and **Orca** (`orca/agy-sessions`, `~/.gemini/sessions`).
 
 ### Bug Fixes
 
-- **Dynamic status bar source label**: Fixed the status bar always showing a hardcoded `Codex` prefix; it now dynamically displays the active or most recently used CLI source name (or `Agents` with a tooltip breakdown when multiple sources run concurrently).
-
-- **Antigravity live speed & polling**: Switched to SQLite incremental cursor polling to resolve Windows NTFS `-wal` stale reads causing `0.0 tok/s`; fixed multi-turn termination detection, >1 MiB model skimming (#77), `Extra`/`-xhigh` effort normalization (#78), and 2.32.1+ process rename compatibility.
-- **Multi-source history & estimates**: Extended non-Codex sample retention to 30 days to align Today / 7d / 30d totals and costs; routed unfinalized streaming chunks through estimates and isolated tier-3 fallback references per source.
-- **Claude Code & Qoder CLI**: Fixed estimates during API retries and synthetic error rows (#61/#67), ignored older replayed snapshots on finished requests (#79), and preserved request start timing on Qoder multi-line split calls (#73).
+- **Claude Code #101**: Replayed earlier partial chunks of an interrupted or failed turn merge usage without reopening generation.
+- **Antigravity quota #86**: Supports blank group names and top-level `buckets` inference, and retains quota windows omitted by a later response until reset.
 
 ## Supported Sources
 
@@ -38,17 +34,18 @@ Monitor real-time output speed (`tok/s`), usage, API-equivalent cost, and subscr
 | --- | --- | --- |
 | **Codex** | Built-in | Reads JSONL session logs and rate-limit snapshots under `CODEX_HOME` or `~/.codex` |
 | **Claude Code** | `codexSpeed.sources.claude` | Reads session logs and local usage cache (including per-model weekly quotas) |
-| **Antigravity** | `codexSpeed.sources.antigravity` | Read-only SQLite trajectory reader with `agy` quota report fallback |
+| **Antigravity** | `codexSpeed.sources.antigravity` | Read-only SQLite trajectory reader (native, T3 Code, and Orca stores) with `agy` quota fallback |
 | **Qoder CLI** | `codexSpeed.sources.qoder` | Auto-detects both International and CN log directories |
 | **CodeBuddy Code** | `codexSpeed.sources.codebuddy` | Reads project and subagent logs with exact call duration and TTFT |
 | **OpenBitFun** | `codexSpeed.sources.openbitfun` | Combines ledger and session logs for stream timing and usage |
+| **Command Code** | `codexSpeed.sources.commandcode` | Reads v3 session JSONL files under `~/.commandcode/projects` |
 
 ## Quick Start
 
 ### Install
 
 - **Marketplace**: Search for **VSCode Codex Speed** (`@id:NO00.vscode-codex-speed`) in VS Code Extensions.
-- **Local VSIX**: Run **Extensions: Install from VSIX...** and select `vscode-codex-speed-0.1.13.vsix`.
+- **Local VSIX**: Run **Extensions: Install from VSIX...** and select `vscode-codex-speed-0.1.14.vsix`.
 - **Remote SSH**: Ensure the extension is installed on **SSH: your-server**.
 
 ### Minimal Configuration
@@ -79,7 +76,7 @@ All settings use VS Code's `machine` scope—add them to **User Settings** or **
 | `codexSpeed.codexHome` | Empty | Custom Codex data directory (defaults to `CODEX_HOME` or `~/.codex`) |
 | `codexSpeed.scope` | `all` | Monitor `all` host sessions or current `workspace` folders only |
 | `codexSpeed.statusBarQuota` | `used` | Status bar quota display: `used`, `remaining`, or `off` |
-| `codexSpeed.sources.*` | `true` | Toggle `claude`, `antigravity`, `qoder`, `codebuddy`, and `openbitfun` |
+| `codexSpeed.sources.*` | `true` | Toggle `claude`, `antigravity`, `qoder`, `codebuddy`, `openbitfun`, and `commandcode` |
 | `codexSpeed.usageRange` | `today` | Default dashboard range: `30m`, `today`, `7d`, or `30d` |
 | `codexSpeed.showEstimates` | `true` | Show `~` in-flight estimates while generating |
 | `codexSpeed.pollIntervalMs` | `500` | Polling and refresh interval (`500`–`10000` ms) |
@@ -98,7 +95,7 @@ All settings use VS Code's `machine` scope—add them to **User Settings** or **
 ## Metrics & Privacy
 
 - **Speed calculation**: Follows Agent Speed's trailing 3-second window. In-flight estimates (`~`) are derived from recent measured calls and replaced by completed log counts once available.
-- **Cost estimates**: Calculated from an offline public price snapshot (verified `2026-12-03`) as an API-equivalent reference, not your actual subscription bill.
+- **Cost estimates**: Calculated from an offline public price snapshot (verified `2026-12-14`) as an API-equivalent reference, not your actual subscription bill.
 - **Privacy**: Reads local metadata only (timestamps, token counts, model IDs, working directories). Never persists conversation text, modifies tool settings, reads credentials, or makes model requests.
 
 ## Development & Release
@@ -108,7 +105,7 @@ Requires **Node.js 22+** and **Bash** (Git Bash on Windows).
 ```bash
 bash scripts/setup.sh          # Install dependencies
 bash scripts/test.sh           # Build and run unit tests
-bash scripts/package.sh        # Package & verify artifacts/vscode-codex-speed-0.1.13.vsix
+bash scripts/package.sh        # Package & verify artifacts/vscode-codex-speed-0.1.14.vsix
 bash scripts/host-test.sh      # Run isolated VS Code extension-host integration tests
 ```
 

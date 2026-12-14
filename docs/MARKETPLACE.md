@@ -14,21 +14,18 @@ Codex 0.0 tok/s               当前无输出 / Idle
 
 ## 简体中文
 
-### 0.1.13 更新内容
+### 0.1.14 更新内容
 
 **新增功能**
 
-- **多来源自动监测**：除 Codex 外，自动支持 **Claude Code、Antigravity、Qoder CLI（国际版／国内版）、CodeBuddy Code、OpenBitFun**，未安装时自动忽略，也可按需在设置中单独开关。
-- **状态栏额度显示**：新增状态栏额度提示（默认显示已用比例，可切换为剩余比例或关闭），用量 ≥95% 时标红提醒；悬停可查看各周期已用比例与重置倒计时。
-- **仪表盘今日峰值**：顶部同时展示「近 5 分钟峰值」与「今日峰值（含出现时刻）」，切换统计周期也不会丢失。
-- **模型定价更新**：核验同步至 **2026-12-03** 官方定价，新增 GPT-6.2 Astra / Sol、Claude 5.x、Gemini 4 等模型单价。
+- **GPT-6.3 Astra 定价支持**：价格表核验更新至 **2026-12-14**，新增 `gpt-6.3-astra`（含 `openai/` 前缀、`-fast` 档位与 272K 长上下文分层）及 Antigravity Orchestrator（Neon / Hydrogen）模型别名计价。
+- **新增 Command Code 来源**：自动监测 **Command Code** 会话日志（`~/.commandcode/projects`），未安装时静默跳过，并可通过 `codexSpeed.sources.commandcode` 开关。
+- **扩展 Antigravity 自动发现**：同时支持自动读取 **T3 Code** 与 **Orca** 创建的 Antigravity 会话目录。
 
 **问题修复**
 
-- 修复状态栏固定显示 `Codex` 前缀的问题，改为动态显示当前实际使用的 CLI 来源名称（多工具并行时显示 `Agents`）。
-- 修复部分场景下实时速度停留在 `0.0 tok/s` 或多轮对话中未能及时显示生成速度的问题。
-- 修复今日／7 天／30 天请求数、Token 总量与 API 等值费用统计偏少的问题。
-- 修复接口重试、多行拆分日志及历史快照回放导致的测速不准或状态误判。
+- 修复 Claude Code 轮次中断或报错结束后，收到旧分片重放导致错误回到「生成中」状态的问题。
+- 修复 Antigravity 额度接口偶发漏返某个窗口（如 Gemini 5h/7d）导致已显示额度突然消失的问题，并在重置前保留有效值。
 
 ### 你能看到什么
 
@@ -67,7 +64,7 @@ Codex 0.0 tok/s               当前无输出 / Idle
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `codexSpeed.statusBarQuota` | `used` | 状态栏额度：`used`（已用）、`remaining`（剩余）或 `off`（关闭） |
-| `codexSpeed.sources.*` | `true` | 分别开关 Claude Code、Antigravity、Qoder、CodeBuddy、OpenBitFun |
+| `codexSpeed.sources.*` | `true` | 分别开关 Claude Code、Antigravity、Qoder、CodeBuddy、OpenBitFun、Command Code |
 | `codexSpeed.usageRange` | `today` | 仪表盘默认统计周期：`30m`、`today`、`7d`、`30d` |
 | `codexSpeed.scope` | `all` | `all`（统计本机全部会话）或 `workspace`（仅当前工作区） |
 | `codexSpeed.language` | `auto` | 界面语言：`auto`、`en`、`zh-cn`、`zh-tw`（即时生效） |
@@ -83,21 +80,18 @@ Codex 0.0 tok/s               当前无输出 / Idle
 
 ## English
 
-### What's New in 0.1.13
+### What's New in 0.1.14
 
 **New Features**
 
-- **Multi-source auto-detection**: Automatically monitors **Claude Code, Antigravity, Qoder CLI (International & CN), CodeBuddy Code, and OpenBitFun** alongside Codex. Uninstalled tools are silently skipped, and each source can be toggled individually.
-- **Status bar quota display**: Shows subscription quota directly in the status bar (`used`, `remaining`, or `off`), highlighting usage at ≥95% in red, with per-window usage and reset countdowns on hover.
-- **Today peak in dashboard**: Displays **Today peak** (with timestamp) next to the **5-minute peak**, staying visible across all usage range selections.
-- **Updated model pricing**: Verified against **2026-12-03** official rates, adding GPT-6.2 Astra / Sol, Claude 5.x, and Gemini 4 models.
+- **GPT-6.3 Astra pricing**: Price snapshot updated to **2026-12-14**, adding `gpt-6.3-astra` (including `openai/` alias, `-fast` tier, and 272K long-context rates) and Antigravity Orchestrator (Neon / Hydrogen) model aliases.
+- **Command Code support**: Automatically monitors **Command Code** session logs (`~/.commandcode/projects`), silently skipped when absent, with a `codexSpeed.sources.commandcode` toggle.
+- **Expanded Antigravity discovery**: Automatically discovers Antigravity session stores created by **T3 Code** and **Orca**.
 
 **Bug Fixes**
 
-- Fixed the status bar always showing a hardcoded `Codex` prefix instead of the active CLI source name (displays `Agents` when multiple tools run concurrently).
-- Fixed cases where live speed remained stuck at `0.0 tok/s` or failed to update during multi-turn conversations.
-- Fixed undercounted Today / 7-day / 30-day request counts, token totals, and API-equivalent costs.
-- Fixed speed inaccuracies and stale generation states caused by API retries, multi-line split logs, and replayed snapshots.
+- Fixed interrupted or failed Claude Code turns erroneously reopening a generating state when older partial chunks are replayed.
+- Fixed Antigravity quota windows (such as Gemini 5h/7d) disappearing when temporarily omitted by a later response; retained until reset.
 
 ### What You Get
 
@@ -136,7 +130,7 @@ To point to a custom Codex data directory, configure **User or Remote Settings**
 | Setting | Default | Description |
 | --- | --- | --- |
 | `codexSpeed.statusBarQuota` | `used` | Status bar quota: `used`, `remaining`, or `off` |
-| `codexSpeed.sources.*` | `true` | Toggle Claude Code, Antigravity, Qoder, CodeBuddy, and OpenBitFun |
+| `codexSpeed.sources.*` | `true` | Toggle Claude Code, Antigravity, Qoder, CodeBuddy, OpenBitFun, and Command Code |
 | `codexSpeed.usageRange` | `today` | Default usage range: `30m`, `today`, `7d`, or `30d` |
 | `codexSpeed.scope` | `all` | `all` host sessions or current `workspace` only |
 | `codexSpeed.language` | `auto` | UI language: `auto`, `en`, `zh-cn`, or `zh-tw` (applies immediately) |

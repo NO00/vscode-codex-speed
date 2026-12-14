@@ -4,12 +4,13 @@
 
 ## 价格来源及快照
 
-核对日期：2026-12-03。使用 [OpenAI 官方定价](https://developers.openai.com/api/docs/pricing)、Anthropic Claude API 与 Google Gemini API 的 Standard 文本价格（同步 Agent Speed 价格表 v10）。所有历史记录统一按此快照估算，不尝试复原历史价格、实际账户折扣、订阅费用或地区附加费。
+核对日期：2026-12-14。使用 [OpenAI 官方定价](https://developers.openai.com/api/docs/pricing)、Anthropic Claude API 与 Google Gemini API 的 Standard 文本价格（同步 Agent Speed 价格表 v15）。所有历史记录统一按此快照估算，不尝试复原历史价格、实际账户折扣、订阅费用或地区附加费。
 
 单位为美元／百万 token：
 
 | 模型 | 普通输入 | 缓存读取 | 输出 | 长上下文规则 |
 | --- | ---: | ---: | ---: | --- |
+| `gpt-6.3-astra` / `-fast` | 8 / 16 | 0.4 / 0.8 | 40 / 80 | >272K：输入／缓存 ×2，输出 ×1.5 |
 | `gpt-6.2-astra` / `-fast` | 8 / 16 | 0.4 / 0.8 | 40 / 80 | >272K：输入／缓存 ×2，输出 ×1.5 |
 | `gpt-6.2-sol` / `-fast` | 2 / 4 | 0.1 / 0.2 | 10 / 20 | >272K：输入／缓存 ×2，输出 ×1.5 |
 | `gpt-6-astra` | 10 | 1 | 50 | >272K：输入／缓存 ×2，输出 ×1.5 |
