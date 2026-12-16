@@ -178,6 +178,7 @@ export function parseAntigravityEffort(modelOrLabel: string | undefined): string
   for (const [suffix, effort] of [
     ['-extra-low', 'low'],
     ['-xhigh', 'xhigh'],
+    ['-extra', 'xhigh'],
     ['-low', 'low'],
     ['-medium', 'medium'],
     ['-high', 'high'],
@@ -186,6 +187,7 @@ export function parseAntigravityEffort(modelOrLabel: string | undefined): string
     if (lower.endsWith(suffix)) return effort;
   }
   for (const [word, effort] of [
+    ['(xhigh)', 'xhigh'],
     ['(extra)', 'xhigh'],
     ['(low)', 'low'],
     ['(medium)', 'medium'],
@@ -197,16 +199,51 @@ export function parseAntigravityEffort(modelOrLabel: string | undefined): string
   return undefined;
 }
 
-/** 规范化 Antigravity 响应模型名，供价格表与展示使用（兼容 Extra / xhigh）。 */
+const ANTIGRAVITY_BASE_MODELS: readonly { id: string; labelPrefixes: readonly string[] }[] = [
+  { id: 'gemini-4-neon', labelPrefixes: ['gemini 4 neon', 'orchestrator (neon)'] },
+  { id: 'gemini-4-hydrogen', labelPrefixes: ['gemini 4 hydrogen'] },
+  { id: 'gemini-4-carbon', labelPrefixes: ['gemini 4 carbon'] },
+  { id: 'gemini-4-argon', labelPrefixes: ['gemini 4 argon'] },
+  { id: 'gemini-3.8-flash', labelPrefixes: ['gemini 3.8 flash'] },
+  { id: 'claude-sonnet-5-5', labelPrefixes: ['claude sonnet 5.5'] },
+  { id: 'claude-opus-5-5', labelPrefixes: ['claude opus 5.5'] },
+  { id: 'claude-fable-5-2', labelPrefixes: ['claude fable 5.2'] },
+  { id: 'claude-mythos-5-2', labelPrefixes: ['claude mythos 5.2'] },
+  { id: 'claude-haiku-5-5', labelPrefixes: ['claude haiku 5.5'] }
+];
+
+const ANTIGRAVITY_MODEL_SUFFIXES = new Set([
+  '-low', '-medium', '-high', '-xhigh', '-max', '-extra-low', '-extra', '-control'
+]);
+
+/** 从 Antigravity 展示标签（如 "Gemini 4 Neon (High)" / "Claude Sonnet 5.5 (High)"）反推出标准模型 ID。 */
+function baseModelFromLabel(label?: string): string | undefined {
+  if (!label) return undefined;
+  const lower = label.trim().toLowerCase();
+  if (!lower) return undefined;
+  for (const entry of ANTIGRAVITY_BASE_MODELS) {
+    for (const prefix of entry.labelPrefixes) {
+      if (lower === prefix || lower.startsWith(`${prefix} (`)) return entry.id;
+    }
+  }
+  return undefined;
+}
+
+/** 规范化 Antigravity 响应模型名，供价格表与展示使用（兼容 Extra / xhigh / -control / Claude 强度后缀及展示标签）。 */
 export function normalizeAntigravityModel(responseModel?: string, label?: string): string | undefined {
-  const raw = (responseModel && responseModel.trim()) || (label && label.trim()) || undefined;
-  if (!raw) return undefined;
-  // 若 CLI 记录了 gemini-4-neon-xhigh 等带强度后缀的 ID，映射到基础模型名以便定价，同时保留原信息。
+  const raw = (responseModel && responseModel.trim()) || undefined;
+  const labelBase = baseModelFromLabel(label);
+  if (!raw) return labelBase ?? ((label && label.trim()) || undefined);
+
   const lower = raw.toLowerCase();
-  for (const base of ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-3.8-flash']) {
-    if (lower === base || lower.startsWith(`${base}-`)) {
-      const rest = lower.slice(base.length);
-      if (!rest || ['-low', '-medium', '-high', '-xhigh', '-max', '-extra-low'].includes(rest)) return base;
+  for (const entry of ANTIGRAVITY_BASE_MODELS) {
+    if (lower === entry.id) return entry.id;
+    if (lower.startsWith(`${entry.id}-`)) {
+      const rest = lower.slice(entry.id.length);
+      // 仅对已知思考强度 / -control 后缀，或展示标签明确确认同一基础模型时归一（避免误改 -fast 等独立计费档位）。
+      if (ANTIGRAVITY_MODEL_SUFFIXES.has(rest) || (labelBase === entry.id && rest !== '-fast' && rest !== '-ultrafast')) {
+        return entry.id;
+      }
     }
   }
   return raw;

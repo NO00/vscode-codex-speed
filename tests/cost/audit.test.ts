@@ -70,14 +70,20 @@ test('GPT-6.3 Astra（含 openai/ 与 -fast，不含 -ultrafast）及 Antigravit
   }
   // OpenAI 模型页声明 GPT-6.3 Astra 不支持 Ultrafast，须保持未计价
   assert.equal(findPrice('gpt-6.3-astra-ultrafast', defaultPrices).source, 'unknown');
-  // 上游 #89：Antigravity Orchestrator (Neon) 与 Hydrogen executor 别名
+  // 上游 #89：Antigravity Orchestrator (Neon) 与 Hydrogen executor 别名，以及 -control / Claude 强度变体
   for (const [model, expected] of [
     ['gemini-pro-orchestrator-neon', .222],
     ['Orchestrator (Neon)', .222],
+    ['gemini-4-neon-control', .222],
+    ['Gemini 4 Neon (XHigh)', .222],
     ['gemini-flash-worker-agy', .111],
-    ['Gemini 4 Hydrogen (Orchestrator)', .111]
+    ['Gemini 4 Hydrogen (Orchestrator)', .111],
+    ['claude-sonnet-5-5-high', .148],
+    ['Claude Sonnet 5.5 (High)', .148],
+    ['claude-opus-5-5-high', .296],
+    ['Claude Opus 5.5 (High)', .296]
   ] as const) {
-    money(estimateCost([record({ model, cacheWriteInput: undefined })]).usd, expected);
+    money(estimateCost([record({ model, cacheWriteInput: model.toLowerCase().startsWith('claude') ? 0 : undefined })]).usd, expected);
   }
 });
 

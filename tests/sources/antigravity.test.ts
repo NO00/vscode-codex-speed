@@ -46,12 +46,20 @@ function pbTimestamp(field: number, ms: number): Buffer {
 
 test('Antigravity 修复 #78：识别 Gemini 4 Neon / Hydrogen 的 Extra 与 xhigh 强度并规范化模型名', () => {
   assert.equal(parseAntigravityEffort('Gemini 4 Neon (Extra)'), 'xhigh');
+  assert.equal(parseAntigravityEffort('Gemini 4 Neon (XHigh)'), 'xhigh');
   assert.equal(parseAntigravityEffort('Gemini 4 Hydrogen (Extra)'), 'xhigh');
   assert.equal(parseAntigravityEffort('gemini-4-neon-xhigh'), 'xhigh');
   assert.equal(parseAntigravityEffort('gemini-4-hydrogen-xhigh'), 'xhigh');
   assert.equal(normalizeAntigravityModel('gemini-4-neon-xhigh'), 'gemini-4-neon');
   assert.equal(normalizeAntigravityModel('gemini-4-hydrogen-xhigh'), 'gemini-4-hydrogen');
-  assert.equal(normalizeAntigravityModel(undefined, 'Gemini 4 Neon (Extra)'), 'Gemini 4 Neon (Extra)');
+  assert.equal(normalizeAntigravityModel('gemini-4-neon-control', 'Gemini 4 Neon (High)'), 'gemini-4-neon');
+  assert.equal(normalizeAntigravityModel('gemini-4-neon-control'), 'gemini-4-neon');
+  assert.equal(normalizeAntigravityModel('gemini-4-neon-exp1', 'Gemini 4 Neon (High)'), 'gemini-4-neon');
+  assert.equal(normalizeAntigravityModel('claude-sonnet-5-5-high', 'Claude Sonnet 5.5 (High)'), 'claude-sonnet-5-5');
+  assert.equal(normalizeAntigravityModel('claude-opus-5-5-high', 'Claude Opus 5.5 (High)'), 'claude-opus-5-5');
+  assert.equal(normalizeAntigravityModel('claude-opus-5-5-fast', 'Claude Opus 5.5 (High)'), 'claude-opus-5-5-fast');
+  assert.equal(normalizeAntigravityModel(undefined, 'Gemini 4 Neon (Extra)'), 'gemini-4-neon');
+  assert.equal(normalizeAntigravityModel(undefined, 'Claude Sonnet 5.5 (High)'), 'claude-sonnet-5-5');
 });
 
 test('Antigravity 语言服务器改名兼容（2.32.1+）与 agy 用量报告兜底解析', () => {
