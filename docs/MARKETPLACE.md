@@ -14,6 +14,12 @@ Codex 0.0 tok/s               当前无输出 / Idle
 
 ## 简体中文
 
+### 0.1.15 更新内容
+
+**问题修复**
+
+- 修复 Antigravity 实验变体与思考强度模型 ID（如 `gemini-4-neon-control`、`Gemini 4 Neon (XHigh)`、`claude-sonnet-5-5-high`、`claude-opus-5-5-high` 等）显示「未计价」及同一模型被拆分成多行统计的问题。
+
 ### 0.1.14 更新内容
 
 **新增功能**
@@ -79,6 +85,12 @@ Codex 0.0 tok/s               当前无输出 / Idle
 - 完整配置与开发文档请查看 [GitHub 仓库说明](https://github.com/NO00/vscode-codex-speed/blob/main/docs/README.md)。本扩展为独立社区项目，非 OpenAI 官方产品。
 
 ## English
+
+### What's New in 0.1.15
+
+**Bug Fixes**
+
+- Fixed Antigravity experiment and thinking-effort model IDs (such as `gemini-4-neon-control`, `Gemini 4 Neon (XHigh)`, `claude-sonnet-5-5-high`, and `claude-opus-5-5-high`) showing as **Unpriced** or splitting the same model across multiple rows.
 
 ### What's New in 0.1.14
 

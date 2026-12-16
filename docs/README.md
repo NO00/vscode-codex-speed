@@ -15,6 +15,12 @@
 - **用量与 API 等值费用**：支持近 30 分钟／今天／近 7 天／近 30 天用量汇总与按模型拆分估算（含普通输入、缓存输入、输出与自定义单价）。
 - **多语言与只读隐私**：支持英文、简体中文、繁体中文即时切换；纯本地只读日志，不上传对话内容，不读取登录凭证，不额外消耗 token。
 
+## 0.1.15 更新日志
+
+### 问题修复
+
+- **Antigravity 模型名归一与计价补全**：修复 `gemini-4-neon-control` 等服务端实验后缀、`(XHigh)` 展示标签以及 `claude-sonnet-5-5-high` / `claude-opus-5-5-high` 等带强度后缀的模型显示「未计价」或被拆分统计的问题（保留 `-fast` / `-ultrafast` 独立档位不变）。
+
 ## 0.1.14 更新日志
 
 ### 新增功能
@@ -45,7 +51,7 @@
 ### 安装
 
 - **扩展市场**：在 VS Code 扩展面板搜索 **VSCode Codex Speed**（`@id:NO00.vscode-codex-speed`）。
-- **本地 VSIX**：在命令面板执行 **Extensions: Install from VSIX...**，选择 `vscode-codex-speed-0.1.14.vsix`。
+- **本地 VSIX**：在命令面板执行 **Extensions: Install from VSIX...**，选择 `vscode-codex-speed-0.1.15.vsix`。
 - **Remote SSH**：连接远程主机后，确认扩展已安装到 **SSH: 服务器名** 一侧。
 
 ### 基础配置示例
@@ -105,7 +111,7 @@
 ```bash
 bash scripts/setup.sh          # 安装依赖
 bash scripts/test.sh           # 编译并运行单元测试
-bash scripts/package.sh        # 打包并校验 artifacts/vscode-codex-speed-0.1.14.vsix
+bash scripts/package.sh        # 打包并校验 artifacts/vscode-codex-speed-0.1.15.vsix
 bash scripts/host-test.sh      # 启动隔离 VS Code 实例执行宿主集成测试
 ```
 
