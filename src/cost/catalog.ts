@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { ModelPrice, PriceBook } from './types';
 
-/** 标准文本 API 价格快照，来源 OpenAI / Anthropic / Google 官方定价与 Agent Speed 价格表 v15（2026-12-14 核验）。 */
-export const PRICE_DATE = '2026-12-14';
+/** 标准文本 API 价格快照，来源 OpenAI / Anthropic / Google / MiniMax 官方定价与 Agent Speed 价格表 v19（2026-12-21 核验）。 */
+export const PRICE_DATE = '2026-12-21';
 /** 模型文档确认的长上下文倍率；严格大于 272K 才适用。 */
 const longContext = { threshold: 272000, input: 2, cachedInput: 2, output: 1.5 };
 /** Claude Haiku 5.5 超过 100K 输入时整体按 5 倍长上下文计费。 */
@@ -31,10 +31,13 @@ const builtin: Readonly<Record<string, ModelPrice>> = {
   'claude-sonnet-5-5': { input: 2, cachedInput: 0.1, output: 10, cacheWrites: true },
   'claude-haiku-5-5': { input: 0.1, cachedInput: 0.01, output: 0.5, cacheWrites: true, longContext: haikuLongContext },
   'gemini-4-neon': { input: 3, cachedInput: 0.15, output: 15, cacheWrites: false },
+  'gemini-helium': { input: 1.5, cachedInput: 0.075, output: 7.5, cacheWrites: false },
   'gemini-4-hydrogen': { input: 1.5, cachedInput: 0.075, output: 7.5, cacheWrites: false },
   'gemini-4-carbon': { input: 4, cachedInput: 0.2, output: 20, cacheWrites: false },
   'gemini-4-argon': { input: 4, cachedInput: 0.2, output: 20, cacheWrites: false },
-  'gemini-3.8-flash': { input: 0.75, cachedInput: 0.075, output: 3.75, cacheWrites: false }
+  'gemini-3.8-flash': { input: 0.75, cachedInput: 0.075, output: 3.75, cacheWrites: false },
+  'minimax-m4': { input: 0.8, cachedInput: 0.05, output: 3.1, cacheWrites: false },
+  'minimax-m4-highspeed': { input: 1.6, cachedInput: 0.1, output: 6.2, cacheWrites: false }
 };
 /** 仅使用官方模型文档或上游价格表确认的别名（按小写匹配），不剥除任意日期后缀猜价格。 */
 const aliases: Readonly<Record<string, string>> = {
@@ -58,6 +61,24 @@ const aliases: Readonly<Record<string, string>> = {
   'gemini-4-neon-control': 'gemini-4-neon',
   'gemini-pro-orchestrator-neon': 'gemini-4-neon',
   'orchestrator (neon)': 'gemini-4-neon',
+  'models/gemini-helium': 'gemini-helium',
+  'google/gemini-helium': 'gemini-helium',
+  'gemini helium': 'gemini-helium',
+  'gemini helium (low)': 'gemini-helium',
+  'gemini helium (medium)': 'gemini-helium',
+  'gemini helium (high)': 'gemini-helium',
+  'gemini helium (xhigh)': 'gemini-helium',
+  'gemini helium (extra)': 'gemini-helium',
+  'gemini-helium-low': 'gemini-helium',
+  'gemini-helium-medium': 'gemini-helium',
+  'gemini-helium-high': 'gemini-helium',
+  'gemini-helium-xhigh': 'gemini-helium',
+  'gemini-helium-tiered': 'gemini-helium',
+  'gemini-helium-tiered-low': 'gemini-helium',
+  'gemini-helium-tiered-medium': 'gemini-helium',
+  'gemini-helium-tiered-high': 'gemini-helium',
+  'gemini-helium-tiered-xhigh': 'gemini-helium',
+  'gemini-helium-control': 'gemini-helium',
   'gemini 4 hydrogen': 'gemini-4-hydrogen',
   'gemini 4 hydrogen (low)': 'gemini-4-hydrogen',
   'gemini 4 hydrogen (medium)': 'gemini-4-hydrogen',

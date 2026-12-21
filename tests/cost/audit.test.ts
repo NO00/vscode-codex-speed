@@ -81,7 +81,14 @@ test('GPT-6.3 Astra（含 openai/ 与 -fast，不含 -ultrafast）及 Antigravit
     ['claude-sonnet-5-5-high', .148],
     ['Claude Sonnet 5.5 (High)', .148],
     ['claude-opus-5-5-high', .296],
-    ['Claude Opus 5.5 (High)', .296]
+    ['Claude Opus 5.5 (High)', .296],
+    ['gemini-helium', .111],
+    ['models/gemini-helium', .111],
+    ['google/gemini-helium', .111],
+    ['gemini-helium-tiered-xhigh', .111],
+    ['Gemini Helium (XHigh)', .111],
+    ['minimax-m4', .051],
+    ['minimax-m4-highspeed', .102]
   ] as const) {
     money(estimateCost([record({ model, cacheWriteInput: model.toLowerCase().startsWith('claude') ? 0 : undefined })]).usd, expected);
   }

@@ -51,6 +51,10 @@ test('Antigravity 修复 #78：识别 Gemini 4 Neon / Hydrogen 的 Extra 与 xhi
   assert.equal(parseAntigravityEffort('gemini-4-neon-xhigh'), 'xhigh');
   assert.equal(parseAntigravityEffort('gemini-4-hydrogen-xhigh'), 'xhigh');
   assert.equal(normalizeAntigravityModel('gemini-4-neon-xhigh'), 'gemini-4-neon');
+  assert.equal(normalizeAntigravityModel('gemini-4-neon-tiered-xhigh'), 'gemini-4-neon');
+  assert.equal(normalizeAntigravityModel('gemini-helium-tiered-xhigh', 'Gemini Helium (XHigh)'), 'gemini-helium');
+  assert.equal(normalizeAntigravityModel('gemini-helium-xhigh'), 'gemini-helium');
+  assert.equal(normalizeAntigravityModel(undefined, 'Gemini Helium (Low)'), 'gemini-helium');
   assert.equal(normalizeAntigravityModel('gemini-4-hydrogen-xhigh'), 'gemini-4-hydrogen');
   assert.equal(normalizeAntigravityModel('gemini-4-neon-control', 'Gemini 4 Neon (High)'), 'gemini-4-neon');
   assert.equal(normalizeAntigravityModel('gemini-4-neon-control'), 'gemini-4-neon');

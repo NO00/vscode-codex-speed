@@ -201,6 +201,7 @@ export function parseAntigravityEffort(modelOrLabel: string | undefined): string
 
 const ANTIGRAVITY_BASE_MODELS: readonly { id: string; labelPrefixes: readonly string[] }[] = [
   { id: 'gemini-4-neon', labelPrefixes: ['gemini 4 neon', 'orchestrator (neon)'] },
+  { id: 'gemini-helium', labelPrefixes: ['gemini helium'] },
   { id: 'gemini-4-hydrogen', labelPrefixes: ['gemini 4 hydrogen'] },
   { id: 'gemini-4-carbon', labelPrefixes: ['gemini 4 carbon'] },
   { id: 'gemini-4-argon', labelPrefixes: ['gemini 4 argon'] },
@@ -212,9 +213,20 @@ const ANTIGRAVITY_BASE_MODELS: readonly { id: string; labelPrefixes: readonly st
   { id: 'claude-haiku-5-5', labelPrefixes: ['claude haiku 5.5'] }
 ];
 
-const ANTIGRAVITY_MODEL_SUFFIXES = new Set([
-  '-low', '-medium', '-high', '-xhigh', '-max', '-extra-low', '-extra', '-control'
-]);
+const ANTIGRAVITY_MODEL_SUFFIXES: readonly string[] = [
+  '-extra-low', '-xhigh', '-extra', '-low', '-medium', '-high', '-max', '-tiered', '-control'
+];
+
+/** 判断后缀串是否完全由已知思考强度 / -tiered / -control 修饰后缀组成（支持 -tiered-xhigh 等组合）。 */
+function isKnownAntigravitySuffixes(rest: string): boolean {
+  let remaining = rest;
+  while (remaining.length > 0) {
+    const matched = ANTIGRAVITY_MODEL_SUFFIXES.find(suffix => remaining.endsWith(suffix));
+    if (!matched) return false;
+    remaining = remaining.slice(0, remaining.length - matched.length);
+  }
+  return true;
+}
 
 /** 从 Antigravity 展示标签（如 "Gemini 4 Neon (High)" / "Claude Sonnet 5.5 (High)"）反推出标准模型 ID。 */
 function baseModelFromLabel(label?: string): string | undefined {
@@ -229,7 +241,7 @@ function baseModelFromLabel(label?: string): string | undefined {
   return undefined;
 }
 
-/** 规范化 Antigravity 响应模型名，供价格表与展示使用（兼容 Extra / xhigh / -control / Claude 强度后缀及展示标签）。 */
+/** 规范化 Antigravity 响应模型名，供价格表与展示使用（兼容 Extra / xhigh / -tiered / -control / Claude 强度后缀及展示标签）。 */
 export function normalizeAntigravityModel(responseModel?: string, label?: string): string | undefined {
   const raw = (responseModel && responseModel.trim()) || undefined;
   const labelBase = baseModelFromLabel(label);
@@ -240,8 +252,8 @@ export function normalizeAntigravityModel(responseModel?: string, label?: string
     if (lower === entry.id) return entry.id;
     if (lower.startsWith(`${entry.id}-`)) {
       const rest = lower.slice(entry.id.length);
-      // 仅对已知思考强度 / -control 后缀，或展示标签明确确认同一基础模型时归一（避免误改 -fast 等独立计费档位）。
-      if (ANTIGRAVITY_MODEL_SUFFIXES.has(rest) || (labelBase === entry.id && rest !== '-fast' && rest !== '-ultrafast')) {
+      // 仅对已知思考强度 / -tiered / -control 组合后缀，或展示标签明确确认同一基础模型时归一（避免误改 -fast 等独立计费档位）。
+      if (isKnownAntigravitySuffixes(rest) || (labelBase === entry.id && rest !== '-fast' && rest !== '-ultrafast')) {
         return entry.id;
       }
     }
