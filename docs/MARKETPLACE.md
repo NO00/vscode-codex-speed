@@ -14,6 +14,13 @@ Codex 0.0 tok/s               当前无输出 / Idle
 
 ## 简体中文
 
+### 0.1.16 更新内容
+
+**新增功能**
+
+- **Gemini Helium 与 MiniMax-M4 定价支持**：价格表核验更新至 **2026-12-21**，新增 **Gemini Helium**（含 `models/gemini-helium`、`google/gemini-helium`、`gemini-helium-tiered-xhigh` 及 `Gemini Helium (Low/Medium/High/XHigh)` 展示名）以及 **MiniMax-M4 / MiniMax-M4-Highspeed** 官方单价。
+- **Antigravity `-tiered` 复合后缀归一**：自动将 `gemini-helium-tiered-xhigh`、`gemini-4-neon-tiered-xhigh` 等复合后缀归一到基础模型，避免拆行或未计价。
+
 ### 0.1.15 更新内容
 
 **问题修复**
@@ -85,6 +92,13 @@ Codex 0.0 tok/s               当前无输出 / Idle
 - 完整配置与开发文档请查看 [GitHub 仓库说明](https://github.com/NO00/vscode-codex-speed/blob/main/docs/README.md)。本扩展为独立社区项目，非 OpenAI 官方产品。
 
 ## English
+
+### What's New in 0.1.16
+
+**New Features**
+
+- **Gemini Helium & MiniMax-M4 pricing**: Price snapshot verified on **2026-12-21**, adding **Gemini Helium** (including `models/gemini-helium`, `google/gemini-helium`, `gemini-helium-tiered-xhigh`, and `Gemini Helium (Low/Medium/High/XHigh)`) plus **MiniMax-M4 / MiniMax-M4-Highspeed** official rates.
+- **Antigravity `-tiered` compound suffix normalization**: Normalizes compound suffixes such as `gemini-helium-tiered-xhigh` and `gemini-4-neon-tiered-xhigh` to their base models so they stay priced and grouped cleanly.
 
 ### What's New in 0.1.15
 

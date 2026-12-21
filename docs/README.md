@@ -15,6 +15,13 @@
 - **用量与 API 等值费用**：支持近 30 分钟／今天／近 7 天／近 30 天用量汇总与按模型拆分估算（含普通输入、缓存输入、输出与自定义单价）。
 - **多语言与只读隐私**：支持英文、简体中文、繁体中文即时切换；纯本地只读日志，不上传对话内容，不读取登录凭证，不额外消耗 token。
 
+## 0.1.16 更新日志
+
+### 新增功能
+
+- **Gemini Helium 与 MiniMax-M4 定价（2026-12-21 核验，同步上游表 v19）**：新增 `gemini-helium`（$1.50 / $0.075 / $7.50，含 `models/`、`google/`、`-tiered-*` 及展示名别名）与 `minimax-m4` / `minimax-m4-highspeed` 官方单价。
+- **Antigravity 复合后缀归一**：支持递归剥离 `-tiered` 与思考强度组合后缀（如 `gemini-helium-tiered-xhigh`），防止拆行或未计价。
+
 ## 0.1.15 更新日志
 
 ### 问题修复
@@ -51,7 +58,7 @@
 ### 安装
 
 - **扩展市场**：在 VS Code 扩展面板搜索 **VSCode Codex Speed**（`@id:NO00.vscode-codex-speed`）。
-- **本地 VSIX**：在命令面板执行 **Extensions: Install from VSIX...**，选择 `vscode-codex-speed-0.1.15.vsix`。
+- **本地 VSIX**：在命令面板执行 **Extensions: Install from VSIX...**，选择 `vscode-codex-speed-0.1.16.vsix`。
 - **Remote SSH**：连接远程主机后，确认扩展已安装到 **SSH: 服务器名** 一侧。
 
 ### 基础配置示例
@@ -101,7 +108,7 @@
 ## 统计口径与隐私
 
 - **测速口径**：沿用 Agent Speed 的 3 秒滑动窗口规则；生成中以近期实测速率估算（标记 `~`），响应完成后以实际日志计数重建并校正历史曲线。
-- **费用口径**：按离线公开价格快照（`2026-12-14` 核验）计算 API 等值美元金额，仅作参考，不代表实际订阅账单。
+- **费用口径**：按离线公开价格快照（`2026-12-21` 核验）计算 API 等值美元金额，仅作参考，不代表实际订阅账单。
 - **隐私与只读**：仅读取本地日志元数据（时间、计数、模型、工作目录），不持久化对话正文、不修改工具配置、不读取登录凭证，也不发起模型请求。
 
 ## 本地开发与发布
@@ -111,7 +118,7 @@
 ```bash
 bash scripts/setup.sh          # 安装依赖
 bash scripts/test.sh           # 编译并运行单元测试
-bash scripts/package.sh        # 打包并校验 artifacts/vscode-codex-speed-0.1.15.vsix
+bash scripts/package.sh        # 打包并校验 artifacts/vscode-codex-speed-0.1.16.vsix
 bash scripts/host-test.sh      # 启动隔离 VS Code 实例执行宿主集成测试
 ```
 

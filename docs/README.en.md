@@ -15,6 +15,13 @@ Monitor real-time output speed (`tok/s`), usage, API-equivalent cost, and subscr
 - **Usage & API-equivalent cost**: Summarizes tokens, requests, and estimated USD cost across 30m / Today / 7d / 30d with customizable per-model prices.
 - **Multi-language & local-only privacy**: Supports English, Simplified Chinese, and Traditional Chinese with instant switching; strictly read-only on local logs with no uploads, credential access, or extra API calls.
 
+## Changelog (0.1.16)
+
+### New Features
+
+- **Gemini Helium & MiniMax-M4 pricing (verified 2026-12-21, upstream table v19)**: Added `gemini-helium` ($1.50 / $0.075 / $7.50, including `models/`, `google/`, `-tiered-*`, and display-label aliases) plus `minimax-m4` / `minimax-m4-highspeed` rates.
+- **Antigravity compound suffix normalization**: Strips combined `-tiered` and thinking-effort suffixes (e.g. `gemini-helium-tiered-xhigh`) cleanly to base model IDs.
+
 ## Changelog (0.1.15)
 
 ### Bug Fixes
@@ -51,7 +58,7 @@ Monitor real-time output speed (`tok/s`), usage, API-equivalent cost, and subscr
 ### Install
 
 - **Marketplace**: Search for **VSCode Codex Speed** (`@id:NO00.vscode-codex-speed`) in VS Code Extensions.
-- **Local VSIX**: Run **Extensions: Install from VSIX...** and select `vscode-codex-speed-0.1.15.vsix`.
+- **Local VSIX**: Run **Extensions: Install from VSIX...** and select `vscode-codex-speed-0.1.16.vsix`.
 - **Remote SSH**: Ensure the extension is installed on **SSH: your-server**.
 
 ### Minimal Configuration
@@ -101,7 +108,7 @@ All settings use VS Code's `machine` scope—add them to **User Settings** or **
 ## Metrics & Privacy
 
 - **Speed calculation**: Follows Agent Speed's trailing 3-second window. In-flight estimates (`~`) are derived from recent measured calls and replaced by completed log counts once available.
-- **Cost estimates**: Calculated from an offline public price snapshot (verified `2026-12-14`) as an API-equivalent reference, not your actual subscription bill.
+- **Cost estimates**: Calculated from an offline public price snapshot (verified `2026-12-21`) as an API-equivalent reference, not your actual subscription bill.
 - **Privacy**: Reads local metadata only (timestamps, token counts, model IDs, working directories). Never persists conversation text, modifies tool settings, reads credentials, or makes model requests.
 
 ## Development & Release
@@ -111,7 +118,7 @@ Requires **Node.js 22+** and **Bash** (Git Bash on Windows).
 ```bash
 bash scripts/setup.sh          # Install dependencies
 bash scripts/test.sh           # Build and run unit tests
-bash scripts/package.sh        # Package & verify artifacts/vscode-codex-speed-0.1.15.vsix
+bash scripts/package.sh        # Package & verify artifacts/vscode-codex-speed-0.1.16.vsix
 bash scripts/host-test.sh      # Run isolated VS Code extension-host integration tests
 ```
 

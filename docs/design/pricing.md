@@ -4,7 +4,7 @@
 
 ## 价格来源及快照
 
-核对日期：2026-12-14。使用 [OpenAI 官方定价](https://developers.openai.com/api/docs/pricing)、Anthropic Claude API 与 Google Gemini API 的 Standard 文本价格（同步 Agent Speed 价格表 v15）。所有历史记录统一按此快照估算，不尝试复原历史价格、实际账户折扣、订阅费用或地区附加费。
+核对日期：2026-12-21。使用 [OpenAI 官方定价](https://developers.openai.com/api/docs/pricing)、Anthropic Claude API、Google Gemini API 与 MiniMax 官方定价的 Standard 文本价格（同步 Agent Speed 价格表 v19）。所有历史记录统一按此快照估算，不尝试复原历史价格、实际账户折扣、订阅费用或地区附加费。
 
 单位为美元／百万 token：
 
@@ -25,9 +25,11 @@
 | `claude-sonnet-5-5` | 2 | 0.1 | 10 | 无 |
 | `claude-haiku-5-5` | 0.1 | 0.01 | 0.5 | >100K：全项 ×5 |
 | `gemini-4-neon` | 3 | 0.15 | 15 | 无 |
+| `gemini-helium` | 1.5 | 0.075 | 7.5 | 无 |
 | `gemini-4-hydrogen` | 1.5 | 0.075 | 7.5 | 无 |
 | `gemini-4-carbon` / `gemini-4-argon` | 4 | 0.2 | 20 | 无 |
 | `gemini-3.8-flash` | 0.75 | 0.075 | 3.75 | 无（促销价至 2026-12-31） |
+| `minimax-m4` / `-highspeed` | 0.8 / 1.6 | 0.05 / 0.1 | 3.1 / 6.2 | 无 |
 
 只匹配精确名称及官方明确确认的别名（如 `gpt-5.6` → `gpt-5.6-sol`、`openai/gpt-6.2-*`、以及 Gemini 推理强度后缀别名）；不剥除任意日期后缀，也不将未知模型或未核实的近似名称猜测为已知价格。官方价格改变后需更新插件或通过 `codexSpeed.priceOverrides` 覆盖；运行中不联网刷新。
 
