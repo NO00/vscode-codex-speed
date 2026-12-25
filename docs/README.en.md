@@ -15,6 +15,12 @@ Monitor real-time output speed (`tok/s`), usage, API-equivalent cost, and subscr
 - **Usage & API-equivalent cost**: Summarizes tokens, requests, and estimated USD cost across 30m / Today / 7d / 30d with customizable per-model prices.
 - **Multi-language & local-only privacy**: Supports English, Simplified Chinese, and Traditional Chinese with instant switching; strictly read-only on local logs with no uploads, credential access, or extra API calls.
 
+## Changelog (0.1.17)
+
+### Bug Fixes
+
+- **Prevent Today peak & usage drops**: Raised the Antigravity tracked database cap from 48 to 512 across the 30-day window and ranked candidates by actual session activity to prevent stale Windows NTFS `-wal` timestamps from evicting today's conversations, while throttling idle `-wal` polling to 5 seconds.
+
 ## Changelog (0.1.16)
 
 ### New Features
@@ -58,7 +64,7 @@ Monitor real-time output speed (`tok/s`), usage, API-equivalent cost, and subscr
 ### Install
 
 - **Marketplace**: Search for **VSCode Codex Speed** (`@id:NO00.vscode-codex-speed`) in VS Code Extensions.
-- **Local VSIX**: Run **Extensions: Install from VSIX...** and select `vscode-codex-speed-0.1.16.vsix`.
+- **Local VSIX**: Run **Extensions: Install from VSIX...** and select `vscode-codex-speed-0.1.17.vsix`.
 - **Remote SSH**: Ensure the extension is installed on **SSH: your-server**.
 
 ### Minimal Configuration
@@ -118,7 +124,7 @@ Requires **Node.js 22+** and **Bash** (Git Bash on Windows).
 ```bash
 bash scripts/setup.sh          # Install dependencies
 bash scripts/test.sh           # Build and run unit tests
-bash scripts/package.sh        # Package & verify artifacts/vscode-codex-speed-0.1.16.vsix
+bash scripts/package.sh        # Package & verify artifacts/vscode-codex-speed-0.1.17.vsix
 bash scripts/host-test.sh      # Run isolated VS Code extension-host integration tests
 ```
 

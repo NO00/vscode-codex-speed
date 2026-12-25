@@ -14,6 +14,12 @@ Codex 0.0 tok/s               当前无输出 / Idle
 
 ## 简体中文
 
+### 0.1.17 更新内容
+
+**问题修复**
+
+- 修复 Antigravity 对话数据库数量超过 48 个时，受 Windows NTFS `-wal` 时间戳滞后影响误淘汰今日活跃会话，导致「今日峰值」和今日用量突然回落的问题；将跟踪上限提升至 512，按真实活动时间排序，并对长期空闲残留 `-wal` 库按 5 秒节流轮询以降低开销。
+
 ### 0.1.16 更新内容
 
 **新增功能**
@@ -92,6 +98,12 @@ Codex 0.0 tok/s               当前无输出 / Idle
 - 完整配置与开发文档请查看 [GitHub 仓库说明](https://github.com/NO00/vscode-codex-speed/blob/main/docs/README.md)。本扩展为独立社区项目，非 OpenAI 官方产品。
 
 ## English
+
+### What's New in 0.1.17
+
+**Bug Fixes**
+
+- Fixed **Today peak** and daily usage totals suddenly dropping when Antigravity accumulated more than 48 conversation databases and stale Windows NTFS `-wal` timestamps caused active conversations to be evicted. Raised the tracked database cap to 512, sorted by actual conversation activity, and throttled idle `-wal` polling to 5 seconds.
 
 ### What's New in 0.1.16
 

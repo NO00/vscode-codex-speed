@@ -15,6 +15,12 @@
 - **用量与 API 等值费用**：支持近 30 分钟／今天／近 7 天／近 30 天用量汇总与按模型拆分估算（含普通输入、缓存输入、输出与自定义单价）。
 - **多语言与只读隐私**：支持英文、简体中文、繁体中文即时切换；纯本地只读日志，不上传对话内容，不读取登录凭证，不额外消耗 token。
 
+## 0.1.17 更新日志
+
+### 问题修复
+
+- **修复今日峰值与今日用量突然回落**：将 Antigravity 跟踪对话库上限由 48 提升至 512、覆盖 30 天窗口并改按真实活动时间排序，避免 Windows NTFS 陈旧 `-wal` `mtime` 误淘汰今日对话；同时对长期空闲的残留 `-wal` 库按 5 秒节流轮询。
+
 ## 0.1.16 更新日志
 
 ### 新增功能
@@ -58,7 +64,7 @@
 ### 安装
 
 - **扩展市场**：在 VS Code 扩展面板搜索 **VSCode Codex Speed**（`@id:NO00.vscode-codex-speed`）。
-- **本地 VSIX**：在命令面板执行 **Extensions: Install from VSIX...**，选择 `vscode-codex-speed-0.1.16.vsix`。
+- **本地 VSIX**：在命令面板执行 **Extensions: Install from VSIX...**，选择 `vscode-codex-speed-0.1.17.vsix`。
 - **Remote SSH**：连接远程主机后，确认扩展已安装到 **SSH: 服务器名** 一侧。
 
 ### 基础配置示例
@@ -118,7 +124,7 @@
 ```bash
 bash scripts/setup.sh          # 安装依赖
 bash scripts/test.sh           # 编译并运行单元测试
-bash scripts/package.sh        # 打包并校验 artifacts/vscode-codex-speed-0.1.16.vsix
+bash scripts/package.sh        # 打包并校验 artifacts/vscode-codex-speed-0.1.17.vsix
 bash scripts/host-test.sh      # 启动隔离 VS Code 实例执行宿主集成测试
 ```
 
