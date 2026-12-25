@@ -18,7 +18,8 @@ const MAX_SKIM_READS = 512;
 const MAX_SKIM_STEPS = 65536;
 const MAX_SKIM_NAME = 256;
 const COPIED_HISTORY_MS = 2000;
-const MAX_TRACKED_DBS = 48;
+const MAX_TRACKED_DBS = 512;
+const IDLE_WAL_POLL_MS = 5000;
 const AGY_MIN_VERSION: readonly [number, number, number] = [1, 1, 11];
 const AGY_POLL_INTERVAL_MS = 300_000;
 
@@ -760,6 +761,7 @@ interface TrackedAntigravityDb {
   fallbackModel: string;
   latestModel: string;
   lastEvent: number;
+  lastPollAt: number;
   latestStep?: { idx: number; stepType: number; status: number; step: DecodedStep };
   samplesByKey: Map<string, { idx: number; sample: Sample }>;
 }
@@ -781,6 +783,7 @@ function createTrackedDb(dbPath: string): TrackedAntigravityDb {
     fallbackModel: '未知模型',
     latestModel: '未知模型',
     lastEvent: 0,
+    lastPollAt: 0,
     samplesByKey: new Map()
   };
 }
@@ -1039,7 +1042,7 @@ export class AntigravitySource implements SourceProvider {
         this.lastStoreDiscoveryAt = now;
         this.activeStores = await discoverAntigravityStores();
       }
-      await this.scanStores(options, now);
+      await this.scanStores(options, now, force);
     }
     if (this.enableAgyFallback && !this.agyRunning && (force || now - this.lastAgyCheck >= AGY_POLL_INTERVAL_MS)) {
       this.lastAgyCheck = now;
@@ -1053,9 +1056,9 @@ export class AntigravitySource implements SourceProvider {
     this.tracked.clear();
   }
 
-  private async scanStores(options: MonitorOptions, now: number): Promise<void> {
-    const cutoff = now - options.scanDays * 86400000;
-    const candidates: { file: string; mtime: number; sig: string; dbSize: number; hasWal: boolean }[] = [];
+  private async scanStores(options: MonitorOptions, now: number, force = false): Promise<void> {
+    const cutoff = now - Math.max(options.scanDays, 30) * 86400000;
+    const candidates: { file: string; mtime: number; activity: number; sig: string; dbSize: number; hasWal: boolean }[] = [];
 
     for (const store of this.activeStores) {
       // 绝不读取 *-backup 备份目录。
@@ -1076,15 +1079,18 @@ export class AntigravitySource implements SourceProvider {
           const shmSt = await fs.lstat(`${full}-shm`).catch(() => undefined);
           const hasWal = walSt !== undefined;
           const mtime = Math.max(st.mtimeMs, walSt?.mtimeMs ?? 0, shmSt?.mtimeMs ?? 0);
-          if (!hasWal && mtime < cutoff && !this.tracked.has(full)) continue;
+          const prev = this.tracked.get(full);
+          const activity = Math.max(mtime, prev?.lastEvent ?? 0);
+          if (!hasWal && activity < cutoff && !prev) continue;
           const sig = `${st.size}:${st.mtimeMs}:${walSt?.size ?? 0}:${walSt?.mtimeMs ?? 0}:${shmSt?.mtimeMs ?? 0}`;
-          candidates.push({ file: full, mtime, sig, dbSize: st.size, hasWal });
+          candidates.push({ file: full, mtime, activity, sig, dbSize: st.size, hasWal });
         } catch { /* ignore */ }
       }
     }
 
-    // 优先保留存在 -wal 的活跃对话库，其余按 mtime 降序截断。
-    candidates.sort((a, b) => Number(b.hasWal) - Number(a.hasWal) || b.mtime - a.mtime);
+    // 优先按真实活动时间（兼容 NTFS 陈旧 mtime）与活跃 WAL 排序，最多保留 MAX_TRACKED_DBS（512）个对话库，
+    // 防止超过旧 48 上限时因 NTFS mtime 漂移误淘汰今日对话导致今日峰值与用量突然下降。
+    candidates.sort((a, b) => b.activity - a.activity || Number(b.hasWal) - Number(a.hasWal));
     const active = candidates.slice(0, MAX_TRACKED_DBS);
     const keep = new Set(active.map(c => c.file));
     for (const key of this.tracked.keys()) if (!keep.has(key)) this.tracked.delete(key);
@@ -1092,31 +1098,39 @@ export class AntigravitySource implements SourceProvider {
     const sessions: Session[] = [];
     for (const item of active) {
       if (this.disposed) break;
-      let state = this.tracked.get(item.file);
+      const existing = this.tracked.get(item.file);
+      let state = existing;
       if (state && item.dbSize < state.dbSize) {
-        // 数据库被截断或替换时重建游标。
+        // 数据库被截断或替换时重建游标；若本次读取短暂失败则保留旧状态不丢数据。
         state = undefined;
       }
       if (!state) {
-        state = createTrackedDb(item.file);
-        state.sig = item.sig;
-        state.dbSize = item.dbSize;
-        const session = pollAntigravityDbIncremental(state, now);
+        const fresh = createTrackedDb(item.file);
+        fresh.sig = item.sig;
+        fresh.dbSize = item.dbSize;
+        fresh.lastPollAt = now;
+        const session = pollAntigravityDbIncremental(fresh, now);
         if (session) {
-          this.tracked.set(item.file, state);
+          this.tracked.set(item.file, fresh);
           sessions.push(session);
+        } else if (existing) {
+          sessions.push(buildAntigravitySession(existing, now));
         }
         continue;
       }
       // Windows NTFS 对保持打开状态的 -wal 文件不会实时更新 lstat 元数据：
-      // 只要存在 -wal 或近 10 分钟有活动，一律执行毫秒级增量 SQLite 游标轮询。
+      // 近 10 分钟有活动或存在未完成步骤的库每 500ms 增量轮询；长期空闲的残留 -wal 库按 5s 节流轮询以节省开销。
       const recentlyActive = state.lastEvent >= now - 600_000 || state.openSteps.size > 0;
-      if (!item.hasWal && !recentlyActive && state.sig === item.sig) {
-        sessions.push(buildAntigravitySession(state, now));
-        continue;
+      const sigChanged = state.sig !== item.sig;
+      if (!force && !sigChanged && !recentlyActive) {
+        if (!item.hasWal || now - state.lastPollAt < IDLE_WAL_POLL_MS) {
+          sessions.push(buildAntigravitySession(state, now));
+          continue;
+        }
       }
       state.sig = item.sig;
       state.dbSize = item.dbSize;
+      state.lastPollAt = now;
       const session = pollAntigravityDbIncremental(state, now);
       if (session) sessions.push(session);
       else sessions.push(buildAntigravitySession(state, now));

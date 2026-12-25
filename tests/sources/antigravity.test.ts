@@ -356,3 +356,61 @@ test('Antigravity #90/#105：自动发现 T3 Code 与 Orca 会话目录并识别
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('Antigravity 超过 48 个对话库时不得淘汰今日会话，避免今日峰值突然回落', async (t) => {
+  let DatabaseSync: new (p: string) => { exec(sql: string): void; prepare(sql: string): { run(...args: unknown[]): void }; close(): void };
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    DatabaseSync = require('node:sqlite').DatabaseSync;
+  } catch {
+    t.skip('当前 Node 版本未提供 node:sqlite');
+    return;
+  }
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-many-'));
+  try {
+    const storeDir = path.join(root, 'antigravity');
+    const convDir = path.join(storeDir, 'conversations');
+    await fs.mkdir(convDir, { recursive: true });
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    // 构造 52 个对话库：第 0 个包含今日高峰（300 tok/s），其余 51 个带有更新的 mtime 且均含 -wal
+    const schema = `
+      CREATE TABLE trajectory_metadata_blob(id TEXT, data BLOB);
+      CREATE TABLE gen_metadata(idx INTEGER, data BLOB, size INTEGER);
+      CREATE TABLE executor_metadata(idx INTEGER, data BLOB);
+      CREATE TABLE steps(idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB);
+    `;
+    const peakDb = path.join(convDir, '00000000-0000-4000-8000-000000000000.db');
+    const db0 = new DatabaseSync(peakDb);
+    db0.exec(schema);
+    db0.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('t0', pbTimestamp(2, now - 3600 * 1000));
+    const peakUsage = Buffer.concat([pbUintField(2, 1000), pbUintField(3, 900), pbUintField(5, 0), pbBytesField(11, 'peak-r1')]);
+    db0.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(1, 15, 3, Buffer.concat([pbTimestamp(1, now - 63000), pbTimestamp(7, now - 60000), pbBytesField(9, peakUsage)]));
+    db0.close();
+    // 模拟 Windows NTFS 陈旧 mtime（比其余 51 个库更早）
+    const staleDate = new Date(now - 2 * 3600 * 1000);
+    await fs.utimes(peakDb, staleDate, staleDate);
+
+    // 用单个空模板库复制到其余 51 个位置，保证测试在毫秒级完成
+    const templateDb = path.join(root, 'template.db');
+    const tpl = new DatabaseSync(templateDb);
+    tpl.exec(schema);
+    tpl.close();
+    for (let i = 1; i <= 51; i++) {
+      const hex = i.toString(16).padStart(12, '0');
+      const target = path.join(convDir, `00000000-0000-4000-8000-${hex}.db`);
+      await fs.copyFile(templateDb, target);
+      await fs.writeFile(`${target}-wal`, '');
+    }
+
+    const src = new AntigravitySource([storeDir], false);
+    const options: MonitorOptions = { home: root, scanDays: 3, pollIntervalMs: 500, scope: 'all', workspaces: [], showEstimates: true };
+    const res = await src.poll(options, true, now);
+    assert.equal(res.sessions.length, 52, '52 个对话库应全部保留，不再被旧的 48 上限淘汰');
+    const allRecords = res.sessions.flatMap(s => s.samples.map(x => ({ ...x, cwd: s.cwd, session: s.id })));
+    const summary = summarize(allRecords, 'today', 'UTC', options, now);
+    assert.equal(summary.todayPeak, 300, '今日峰值必须稳定保持 300 tok/s 而不被淘汰回落');
+    src.dispose();
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
